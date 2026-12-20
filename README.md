@@ -34,14 +34,17 @@ Traffic categories need **Traffic Identification** turned on. Alerts need **Intr
 
 ## Run it
 
+The repo is private, so `curl` on a raw.githubusercontent.com link returns a "404: Not Found" page, which Docker then rejects with `non-string key at top level: 404`. Clone instead:
+
 ```bash
-mkdir -p ~/docker/unifi-dashboard && cd ~/docker/unifi-dashboard
-curl -O https://raw.githubusercontent.com/westridaz/unifi-dashboard/main/docker-compose.yml   # or copy it from the repo
-cp .env.example .env    # fill in UNIFI_HOST and the key and/or user
+git clone https://github.com/westridaz/unifi-dashboard.git ~/docker/unifi-dashboard
+cd ~/docker/unifi-dashboard
+cp .env.example .env && chmod 600 .env   # fill in UNIFI_HOST and the key and/or user
+docker login ghcr.io -u <github-user>     # token with read:packages; the image is private too
 docker compose up -d
 ```
 
-Then open `http://<host>:8082`. The image is private while the repo is, so run `docker login ghcr.io` with a token that has `read:packages` first, or uncomment `build: .` in the compose file and build from a clone.
+Then open `http://<host>:8082`. To build locally instead of pulling, replace the `image:` line with `build: .` and run `docker compose up -d --build`.
 
 The image is multi-arch (amd64 and arm64), so a Raspberry Pi works too.
 
