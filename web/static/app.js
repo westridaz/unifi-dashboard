@@ -279,7 +279,7 @@ function lteCard(l) {
   return `<section class="card">
     <div class="card-head"><div style="display:flex;align-items:center;gap:10px"><h2>Mobile backup${l.operator ? ' · ' + esc(l.operator) : ''}</h2>${bars}</div>
       <span class="chip" style="background:${status[1]};color:${status[2]}">${status[0]}</span></div>
-    <div class="note" style="margin:-4px 0 14px">${esc(l.name || l.model)}${l.mode ? ' · ' + esc(l.mode) : ''}${l.band ? ' · band ' + esc(l.band) : ''}${l.ip ? ' · ' + esc(l.ip) : ''}</div>
+    <div class="note" style="margin:-4px 0 14px">${[l.name || l.model, l.mode, l.band && 'band ' + l.band, l.ip].filter((v, i, a) => v && a.findIndex((x) => String(x).toLowerCase() === String(v).toLowerCase()) === i).map(esc).join(' · ')}</div>
     ${metrics ? `<div class="grid g-tiles">${metrics}</div>` : '<div class="muted" style="font-size:13px">The console reports no signal values for this device.</div>'}
   </section>`;
 }

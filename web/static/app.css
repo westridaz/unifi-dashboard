@@ -38,7 +38,7 @@ h2 { margin: 0; font-size: 15px; font-weight: 600; }
 .sub { margin: 6px 0 0; color: var(--muted); }
 
 .grid { display: grid; gap: 16px; }
-.g-tiles { grid-template-columns: repeat(auto-fit, minmax(min(190px, calc(50% - 8px)), 1fr)); }
+.g-tiles { grid-template-columns: repeat(auto-fit, minmax(min(165px, calc(50% - 8px)), 1fr)); }
 .g-two { grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); }
 .g-cards { grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 20px; min-width: 0; }

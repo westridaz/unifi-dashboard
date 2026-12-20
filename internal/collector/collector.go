@@ -1055,13 +1055,31 @@ func wanLinks(gw, lte map[string]any, stats map[string]map[string]any, w WAN) ([
 			}
 		}
 	}
-	if !explicit { // no connection field: trust the failover line's own monitor
-		for _, l := range links {
-			if l.Kind == "lte" && l.Up {
-				info.Connected = true
-			}
+	_ = explicit
+	// The U-LTE reports itself "not connected" while it idles on standby.
+	// The gateway's monitor on the failover line knows better: if it
+	// reaches the internet over LTE, the backup is connected.
+	for _, l := range links {
+		if l.Kind == "lte" && l.Up {
+			info.Connected = true
 		}
 	}
+	// Bars from RSRP when the device gives none (or an out-of-range value).
+	if info.Has["rsrp"] && (info.Bars <= 0 || info.Bars > 5) {
+		switch r := info.RSRP; {
+		case r >= -80:
+			info.Bars = 5
+		case r >= -90:
+			info.Bars = 4
+		case r >= -100:
+			info.Bars = 3
+		case r >= -110:
+			info.Bars = 2
+		default:
+			info.Bars = 1
+		}
+	}
+	info.Band = bandName(info.Band)
 	if !hasLTE {
 		links = append(links, Link{Name: "LTE", Kind: "lte", Up: info.Connected, Active: info.Active, IP: info.IP, ISP: info.Operator, Latency: -1, Availability: -1})
 	}
@@ -1073,6 +1091,26 @@ func wanLinks(gw, lte map[string]any, stats map[string]map[string]any, w WAN) ([
 		}
 	}
 	return links, info
+}
+
+// bandName turns "eutran-3" into "B3" and "nr5g-78" into "n78".
+func bandName(b string) string {
+	l := strings.ToLower(strings.TrimSpace(b))
+	for _, p := range []string{"eutran-", "eutran", "lte-", "b"} {
+		if strings.HasPrefix(l, p) {
+			if n := strings.TrimPrefix(l, p); n != "" && strings.Trim(n, "0123456789") == "" {
+				return "B" + n
+			}
+		}
+	}
+	for _, p := range []string{"nr5g-", "nr-", "n"} {
+		if strings.HasPrefix(l, p) {
+			if n := strings.TrimPrefix(l, p); n != "" && strings.Trim(n, "0123456789") == "" {
+				return "n" + n
+			}
+		}
+	}
+	return b
 }
 
 // linkName turns "WAN_LTE_FAILOVER" into "LTE failover", "WAN2" stays.

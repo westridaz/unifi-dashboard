@@ -92,3 +92,11 @@ func TestLTEModel(t *testing.T) {
 		t.Error("U7LT/uap should not be lte")
 	}
 }
+
+func TestBandName(t *testing.T) {
+	for in, want := range map[string]string{"eutran-3": "B3", "EUTRAN-20": "B20", "nr5g-78": "n78", "B7": "B7", "weird": "weird"} {
+		if got := bandName(in); got != want {
+			t.Errorf("bandName(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
