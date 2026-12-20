@@ -157,6 +157,12 @@ func (col *Collector) Client(mac string) ClientDetail {
 	ev := col.clientEvents(mac)
 	ok := col.logOK
 	col.mu.RUnlock()
+	if pts == nil {
+		pts = []history.ClientPoint{}
+	}
+	if ev == nil {
+		ev = []ClientEvent{}
+	}
 	return ClientDetail{From: from, To: to, Step: step, Points: pts, Events: ev, LogOK: ok}
 }
 
@@ -169,9 +175,14 @@ type LTEDetail struct {
 
 func (col *Collector) LTE(days int) LTEDetail {
 	now := time.Now()
-	d := LTEDetail{Days: days, Signal: col.lteSignal.Since(now.Add(-time.Duration(days) * 24 * time.Hour))}
+	d := LTEDetail{Days: days, Periods: []history.Period{}, Signal: col.lteSignal.Since(now.Add(-time.Duration(days) * 24 * time.Hour))}
+	if d.Signal == nil {
+		d.Signal = []history.SignalPoint{}
+	}
 	if col.hist != nil {
-		d.Periods = col.hist.LTEPeriods(now.Add(-time.Duration(col.cfg.HistoryDays)*24*time.Hour), now)
+		if p := col.hist.LTEPeriods(now.Add(-time.Duration(col.cfg.HistoryDays)*24*time.Hour), now); p != nil {
+			d.Periods = p
+		}
 	}
 	return d
 }

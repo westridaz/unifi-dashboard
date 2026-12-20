@@ -107,3 +107,17 @@ func TestCounterRate(t *testing.T) {
 		t.Fatal("a counter reset must not give a negative or huge rate")
 	}
 }
+
+func TestPolicyName(t *testing.T) {
+	cases := []logEntry{
+		{Params: map[string]any{"POLICY": map[string]any{"name": "Block IoT"}}},
+		{Params: map[string]any{"FIREWALL_POLICY_NAME": map[string]any{"name": "Block IoT"}}},
+		{Params: map[string]any{"TRAFFIC_RULE": "Block IoT"}},
+		{Msg: "HWE-p1-meter was blocked from accessing ROUTER by the Block IoT Firewall Policy."},
+	}
+	for i, e := range cases {
+		if got := policyName(e); got != "Block IoT" {
+			t.Errorf("case %d: %q", i, got)
+		}
+	}
+}

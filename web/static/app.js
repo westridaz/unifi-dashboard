@@ -523,7 +523,7 @@ const views = {
         <thead><tr><th scope="col">Time</th><th scope="col">Severity</th><th scope="col">Detection</th><th scope="col">Source</th><th scope="col">Destination</th><th scope="col" class="r">Action</th></tr></thead>
         <tbody>${snap.alerts.slice(0, ui.alerts).map((a) => `<tr><td class="mono muted" style="white-space:nowrap">${when(a.time)}</td>
           <td><span class="chip" style="background:${sev[a.severity][0]};color:${sev[a.severity][1]}">${a.severity}</span></td>
-          <td>${esc(a.signature)}</td><td class="mono">${esc(a.source)}${a.country ? ` <span class="muted">${esc(a.country)}</span>` : ''}</td><td class="mono">${esc(a.dest)}</td>
+          <td style="white-space:nowrap">${esc(a.signature)}</td><td class="mono">${esc(a.source)}${a.country ? ` <span class="muted">${esc(a.country)}</span>` : ''}</td><td class="mono">${esc(a.dest)}</td>
           <td class="r" style="color:${/block|drop/i.test(a.action) ? 'var(--green)' : 'var(--muted)'}">${esc(a.action)}</td></tr>`).join('')}</tbody></table></div>
       ${snap.alerts.length > ui.alerts ? `<div style="padding-top:12px"><button class="btn" id="more-alerts">Show ${Math.min(25, snap.alerts.length - ui.alerts)} more</button> <span class="note">of the latest ${snap.alerts.length}</span></div>` : ''}`}
     </section>
@@ -581,7 +581,11 @@ async function loadClient(mac) {
   detail.clientLoading = mac;
   try {
     const r = await fetch('api/client/' + encodeURIComponent(mac));
-    if (r.ok) detail.client = { mac, at: Date.now(), data: await r.json() };
+    if (r.ok) {
+      const data = await r.json();
+      data.points = data.points || []; data.events = data.events || [];
+      detail.client = { mac, at: Date.now(), data };
+    }
   } catch (e) { /* keep */ }
   detail.clientLoading = null;
   if (ui.view === 'client' && ui.clientMac === mac) render();
@@ -591,7 +595,11 @@ async function loadLTE(days) {
   detail.lteLoading = days;
   try {
     const r = await fetch('api/lte?days=' + days);
-    if (r.ok) detail.lte = { days, at: Date.now(), data: await r.json() };
+    if (r.ok) {
+      const data = await r.json();
+      data.periods = data.periods || []; data.signal = data.signal || [];
+      detail.lte = { days, at: Date.now(), data };
+    }
   } catch (e) { /* keep */ }
   detail.lteLoading = null;
   if (ui.view === 'lte') render();

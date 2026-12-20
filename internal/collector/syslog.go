@@ -3,6 +3,7 @@ package collector
 import (
 	"context"
 	"encoding/json"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -33,7 +34,11 @@ func (col *Collector) refreshLog(ctx context.Context, now time.Time) error {
 		seen[e.ID] = true
 	}
 	var fresh []logEntry
-	for page := 0; page < 30; page++ {
+	pages := 10 // a round only needs what's new
+	if len(col.logCache) == 0 {
+		pages = 100 // the first fetch reads the whole day
+	}
+	for page := 0; page < pages; page++ {
 		raw, err := col.c.V2(ctx, "system-log/all", map[string]any{
 			"timestampFrom": from, "timestampTo": now.UnixMilli(), "pageSize": 100, "pageNumber": page,
 		})
@@ -97,6 +102,33 @@ func param(p map[string]any, keys ...string) (name, id string) {
 	return "", ""
 }
 
+// policyName finds the firewall policy of a block, whatever the parameter
+// is called on this firmware, or from the sentence as a last resort.
+func policyName(e logEntry) string {
+	if n, _ := param(e.Params, "POLICY", "RULE", "FIREWALL_POLICY", "FIREWALL_RULE", "POLICY_NAME"); n != "" {
+		return n
+	}
+	keys := make([]string, 0, len(e.Params))
+	for k := range e.Params {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		u := strings.ToUpper(k)
+		if strings.Contains(u, "POLICY") || strings.Contains(u, "RULE") || strings.Contains(u, "FIREWALL") {
+			if n, _ := param(e.Params, k); n != "" {
+				return n
+			}
+		}
+	}
+	if m := policyInText.FindStringSubmatch(e.Msg); m != nil {
+		return strings.TrimSpace(m[1])
+	}
+	return ""
+}
+
+var policyInText = regexp.MustCompile(`by the (.+?) (?:Firewall )?(?:Policy|Rule)\.?$`)
+
 // Blocks sums up the firewall's blocked traffic of the last 24 hours.
 type Blocks struct {
 	Total    int        `json:"total"`
@@ -141,7 +173,7 @@ func (col *Collector) blocks(now time.Time) Blocks {
 		b.Total++
 		client, id := param(e.Params, "CLIENT", "SRC_CLIENT", "SRC_IP", "SOURCE")
 		target, _ := param(e.Params, "DEVICE", "DST_CLIENT", "DESTINATION", "DST_IP", "DOMAIN", "TARGET")
-		policy, _ := param(e.Params, "POLICY", "RULE", "FIREWALL_POLICY")
+		policy := policyName(e)
 		add(cl, client, id)
 		add(tg, target, "")
 		add(po, policy, "")
