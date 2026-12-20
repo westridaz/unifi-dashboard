@@ -101,8 +101,14 @@ func (col *Collector) Probe(ctx context.Context) []ProbeResult {
 		}
 		if json.Unmarshal(raw, &page) == nil {
 			seen := map[string]int{}
+			shown := false
 			for _, d := range page.Data {
 				seen[str(d, "category")+" / "+str(d, "key")]++
+				if !shown && strings.Contains(strings.ToUpper(str(d, "key")), "THREAT") {
+					shown = true
+					f := append(fieldNames(d), "message_raw="+str(d, "message_raw"), "title_raw="+str(d, "title_raw"), "severity="+str(d, "severity"))
+					out = append(out, ProbeResult{Path: "threat entry shape", Status: "info", Fields: f})
+				}
 			}
 			var ks []string
 			for k, n := range seen {

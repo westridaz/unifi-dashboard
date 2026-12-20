@@ -435,6 +435,11 @@ func (col *Collector) pollSlow(ctx context.Context) {
 
 	go func() { // traffic identification by category
 		defer wg.Done()
+		if apps, err := col.trafficV2(ctx, now); err == nil && len(apps) > 0 {
+			col.slow.apps = apps
+			set("apps", "ok")
+			return
+		}
 		data, err := col.c.Legacy(ctx, "stat/sitedpi", map[string]any{"type": "by_cat"})
 		set("apps", status(err))
 		if err != nil || len(data) == 0 {
@@ -485,10 +490,17 @@ func (col *Collector) pollSlow(ctx context.Context) {
 		data, err := col.c.Legacy(ctx, "stat/ips/event", map[string]any{
 			"start": now.Add(-7 * 24 * time.Hour).UnixMilli(), "end": now.UnixMilli(), "_limit": 10000,
 		})
-		set("alerts", status(err))
-		if err != nil {
+		if err != nil { // Network 9+: threats live in the system log
+			alerts, total, err2 := col.threatsFromLog(ctx, now)
+			set("alerts", status(err2))
+			if err2 == nil {
+				col.slow.alerts = alerts
+				col.slow.threats.Count7d = total
+				col.slow.threats.TopCountry = topCountry(alerts)
+			}
 			return
 		}
+		set("alerts", "ok")
 		countries := map[string]int{}
 		alerts := make([]Alert, 0, len(data))
 		for _, d := range data {
@@ -906,6 +918,162 @@ func humanize(k string) string {
 		return k
 	}
 	return strings.ToUpper(k[:1]) + k[1:]
+}
+
+// ---------- Network 9+ sources ----------
+
+// trafficV2 reads per-application totals for the last 24 h from v2/traffic
+// and adds them up per category.
+func (col *Collector) trafficV2(ctx context.Context, now time.Time) ([]App, error) {
+	q := "traffic?start=" + strconv.FormatInt(now.Add(-24*time.Hour).UnixMilli(), 10) + "&end=" + strconv.FormatInt(now.UnixMilli(), 10) + "&includeUnidentified=true"
+	raw, err := col.c.V2(ctx, q, nil)
+	if err != nil {
+		return nil, err
+	}
+	var body map[string]any
+	if err := json.Unmarshal(raw, &body); err != nil {
+		return nil, err
+	}
+	agg := map[string]float64{}
+	for _, a := range list(body, "total_usage_by_app") {
+		name := ""
+		switch c := a["category"].(type) {
+		case float64:
+			name = dpiCategories[int(c)]
+			if name == "" {
+				name = "Category " + strconv.Itoa(int(c))
+			}
+		case string:
+			name = humanize(c)
+		case map[string]any:
+			name = str(c, "name", "id")
+		}
+		if name == "" {
+			name = "Unidentified"
+		}
+		b := num(a, "total_bytes")
+		if !has(a, "total_bytes") {
+			b = num(a, "bytes_received") + num(a, "bytes_transmitted")
+		}
+		agg[name] += b
+	}
+	apps := make([]App, 0, len(agg))
+	for n, b := range agg {
+		if b > 0 {
+			apps = append(apps, App{Name: n, Bytes: b})
+		}
+	}
+	sort.Slice(apps, func(i, j int) bool { return apps[i].Bytes > apps[j].Bytes })
+	if len(apps) > 8 {
+		apps = apps[:8]
+	}
+	return apps, nil
+}
+
+// threatsFromLog collects IDS/IPS detections of the last 7 days from the
+// system log: first its threat-alert list, else the threat entries of all.
+func (col *Collector) threatsFromLog(ctx context.Context, now time.Time) ([]Alert, int, error) {
+	var rows []map[string]any
+	var firstErr error
+	for _, src := range []string{"system-log/threat-alert", "system-log/all"} {
+		for page := 0; page < 20; page++ {
+			raw, err := col.c.V2(ctx, src, map[string]any{
+				"timestampFrom": now.Add(-7 * 24 * time.Hour).UnixMilli(), "timestampTo": now.UnixMilli(),
+				"pageSize": 100, "pageNumber": page,
+			})
+			if err != nil {
+				if firstErr == nil {
+					firstErr = err
+				}
+				break
+			}
+			var p struct {
+				Data []map[string]any `json:"data"`
+			}
+			if json.Unmarshal(raw, &p) != nil || len(p.Data) == 0 {
+				break
+			}
+			for _, d := range p.Data {
+				k := strings.ToUpper(str(d, "key"))
+				if src == "system-log/threat-alert" || strings.Contains(k, "THREAT") || strings.Contains(k, "IPS_") || strings.Contains(k, "IDS_") {
+					rows = append(rows, d)
+				}
+			}
+			if len(p.Data) < 100 {
+				break
+			}
+		}
+		if len(rows) > 0 {
+			break
+		}
+	}
+	if len(rows) == 0 && firstErr != nil {
+		return nil, 0, firstErr
+	}
+	alerts := make([]Alert, 0, len(rows))
+	for _, d := range rows {
+		params := obj(d, "parameters")
+		pick := func(keys ...string) string {
+			for _, k := range keys {
+				switch v := params[k].(type) {
+				case map[string]any:
+					if s := str(v, "ip", "name", "value", "id"); s != "" {
+						return s
+					}
+				case string:
+					if v != "" {
+						return v
+					}
+				}
+			}
+			return ""
+		}
+		msg := systemLogMessage(d, str(d, "key"))
+		a := Alert{
+			Time:      int64(num(d, "timestamp", "time")),
+			Signature: firstOr(pick("SIGNATURE", "THREAT", "THREAT_NAME", "RULE", "SIGNATURE_NAME"), msg),
+			Source:    pick("SRC_IP", "SOURCE_IP", "SOURCE", "SRC", "ATTACKER", "CLIENT"),
+			Country:   pick("SRC_COUNTRY", "COUNTRY", "SOURCE_COUNTRY", "COUNTRY_CODE"),
+			Dest:      pick("DST_IP", "DESTINATION_IP", "DESTINATION", "DST", "TARGET", "DEVICE"),
+			Action:    pick("ACTION"),
+		}
+		if a.Action == "" {
+			a.Action = "Detected"
+			if strings.Contains(strings.ToUpper(str(d, "key")+" "+msg), "BLOCK") {
+				a.Action = "Blocked"
+			}
+		}
+		switch strings.ToUpper(str(d, "severity")) {
+		case "HIGH", "VERY_HIGH", "CRITICAL":
+			a.Severity = "High"
+		case "MEDIUM":
+			a.Severity = "Medium"
+		default:
+			a.Severity = "Low"
+		}
+		alerts = append(alerts, a)
+	}
+	sort.Slice(alerts, func(i, j int) bool { return alerts[i].Time > alerts[j].Time })
+	total := len(alerts)
+	if len(alerts) > 50 {
+		alerts = alerts[:50]
+	}
+	return alerts, total, nil
+}
+
+func topCountry(alerts []Alert) string {
+	n := map[string]int{}
+	top, best := "", 0
+	for _, a := range alerts {
+		if a.Country == "" {
+			continue
+		}
+		n[a.Country]++
+		if n[a.Country] > best {
+			top, best = a.Country, n[a.Country]
+		}
+	}
+	return top
 }
 
 // ---------- multi-WAN and LTE ----------
