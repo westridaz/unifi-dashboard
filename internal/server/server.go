@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/westridaz/unifi-dashboard/internal/collector"
@@ -63,7 +64,17 @@ func New(cfg config.Config, col *collector.Collector, static fs.FS) http.Handler
 		json.NewEncoder(w).Encode(col.Probe(r.Context()))
 	})
 
-	mux.Handle("GET /", http.FileServerFS(static))
+	// Files are built into the binary without dates, so tell browsers to
+	// check back every time; otherwise an update can keep showing old script.
+	files := http.FileServerFS(static)
+	mux.Handle("GET /", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/fonts/") {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		} else {
+			w.Header().Set("Cache-Control", "no-cache")
+		}
+		files.ServeHTTP(w, r)
+	}))
 
 	var h http.Handler = mux
 	h = securityHeaders(h)
