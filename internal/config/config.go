@@ -30,6 +30,9 @@ type Config struct {
 
 	Notify Notify
 
+	Metrics        bool // Prometheus /metrics
+	MetricsClients bool // include one series per client (many)
+
 	Debug       bool   // exposes /api/debug/probe
 	UpdateCheck bool   // ask GitHub for newer releases
 	UpdateRepo  string // owner/name on GitHub
@@ -71,9 +74,11 @@ func Load() (Config, error) {
 			AppriseTag:    env("NOTIFY_APPRISE_TAG", ""),
 			WebhookURL:    env("NOTIFY_WEBHOOK_URL", ""),
 		},
-		Debug:       envBool("DEBUG", false),
-		UpdateCheck: envBool("UPDATE_CHECK", true),
-		UpdateRepo:  env("UPDATE_REPO", "westridaz/unifi-dashboard"),
+		Metrics:        envBool("METRICS", true),
+		MetricsClients: envBool("METRICS_CLIENTS", false),
+		Debug:          envBool("DEBUG", false),
+		UpdateCheck:    envBool("UPDATE_CHECK", true),
+		UpdateRepo:     env("UPDATE_REPO", "westridaz/unifi-dashboard"),
 	}
 	if c.Host == "" {
 		return c, fmt.Errorf("UNIFI_HOST is required, e.g. https://192.168.1.1")

@@ -97,6 +97,11 @@ func New(cfg config.Config, col *collector.Collector, n *notify.Notifier, static
 		json.NewEncoder(w).Encode(col.LTE(days))
 	})
 
+	// Prometheus
+	if cfg.Metrics {
+		mux.HandleFunc("GET /metrics", metrics(col, cfg.MetricsClients))
+	}
+
 	// Chart data: /api/history?range=1h|24h|7d|30d
 	mux.HandleFunc("GET /api/history", func(w http.ResponseWriter, r *http.Request) {
 		ranges := map[string]time.Duration{"1h": time.Hour, "6h": 6 * time.Hour, "24h": 24 * time.Hour, "7d": 7 * 24 * time.Hour, "30d": 30 * 24 * time.Hour}

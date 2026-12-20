@@ -93,6 +93,13 @@ func (col *Collector) SetNotifier(n *notify.Notifier) {
 func (col *Collector) SetVersion(f func() version.Info) { col.versionInfo = f }
 
 // Snapshot returns the latest snapshot as JSON.
+// Snapshot returns the latest snapshot. Treat it as read-only.
+func (col *Collector) Snapshot() Snapshot {
+	col.mu.RLock()
+	defer col.mu.RUnlock()
+	return col.snap
+}
+
 func (col *Collector) JSON() []byte {
 	col.mu.RLock()
 	defer col.mu.RUnlock()

@@ -94,6 +94,19 @@ Channels, each used when filled in (see [`.env.example`](.env.example)):
 
 Nothing is sent when the dashboard starts: it first takes stock, then reports changes. Set `PUBLIC_URL` to the dashboard's address so messages link to it. **Traffic & security → Notifications** shows the channels, the last messages with their delivery result, and a **Send test** button.
 
+## Prometheus and Grafana
+
+`/metrics` gives everything in the Prometheus text format: WAN and each internet connection (up, active, latency, rates), LTE signal (RSRP, RSRQ, RSSI, SINR), gateway CPU/memory/temperature, clients per network with their traffic, every device (up, CPU, memory, uptime, clients, update available), every switch port (link, speed, traffic, PoE, errors), every radio (utilisation, clients), threats, firewall blocks and the last speed test. Add `METRICS_CLIENTS=true` for one series per client (traffic and signal); that's many series on a big network, so it's off by default.
+
+```yaml
+scrape_configs:
+  - job_name: unifi
+    scrape_interval: 30s
+    static_configs:
+      - targets: ["dash:8082"]
+    # basic_auth: { username: …, password: … }   # when DASH_USER is set
+```
+
 ## Settings
 
 All settings are environment variables, see [`.env.example`](.env.example).
@@ -113,6 +126,8 @@ All settings are environment variables, see [`.env.example`](.env.example).
 | `DATA_DIR` | `/data` | Where the throughput history is kept (`history.csv`, one line per minute) |
 | `HISTORY_DAYS` | `30` | How many days of WAN and LTE history to keep (30 days ≈ 3 MB). Per-client history is always 24 h (`clients.gob.gz`) |
 | `UPDATE_CHECK` | `true` | Show in the sidebar when a newer release exists (asks GitHub every 6 h) |
+| `METRICS` | `true` | Serve `/metrics` for Prometheus |
+| `METRICS_CLIENTS` | `false` | Include one series per client in `/metrics` |
 | `DEBUG` | `false` | Enables `/api/debug/probe` |
 
 `GET /healthz` returns `ok`, and `GET /api/snapshot` returns everything the UI shows as JSON, in case you want to feed it to something else.
