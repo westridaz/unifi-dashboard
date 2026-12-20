@@ -1,0 +1,798 @@
+// Package collector polls the console and keeps the latest Snapshot.
+package collector
+
+import (
+	"context"
+	"encoding/json"
+	"log"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/westridaz/unifi-dashboard/internal/config"
+	"github.com/westridaz/unifi-dashboard/internal/unifi"
+)
+
+const historyWindow = 24 * time.Hour
+
+type Collector struct {
+	cfg config.Config
+	c   *unifi.Client
+
+	mu   sync.RWMutex
+	snap Snapshot
+	subs map[chan []byte]struct{}
+
+	history  []Point
+	peakDay  int
+	peakRx   float64
+	peakTx   float64
+	siteID   string // Integration API site id
+	lastSlow time.Time
+	slow     slowData
+}
+
+type slowData struct {
+	events  []Event
+	alerts  []Alert
+	threats Threats
+	apps    []App
+	tests   []SpeedTest
+	sources map[string]string
+}
+
+func New(cfg config.Config) *Collector {
+	return &Collector{
+		cfg:  cfg,
+		c:    unifi.New(cfg.Host, cfg.Site, cfg.APIKey, cfg.User, cfg.Password, cfg.VerifyTLS),
+		subs: map[chan []byte]struct{}{},
+		snap: Snapshot{Mode: cfg.Mode(), Site: cfg.Site, Sources: map[string]string{"overview": "starting"}},
+		slow: slowData{sources: map[string]string{}},
+	}
+}
+
+// Snapshot returns the latest snapshot as JSON.
+func (col *Collector) JSON() []byte {
+	col.mu.RLock()
+	defer col.mu.RUnlock()
+	b, _ := json.Marshal(col.snap)
+	return b
+}
+
+// Subscribe returns a channel that receives every new snapshot.
+func (col *Collector) Subscribe() (chan []byte, func()) {
+	ch := make(chan []byte, 1)
+	col.mu.Lock()
+	col.subs[ch] = struct{}{}
+	col.mu.Unlock()
+	return ch, func() {
+		col.mu.Lock()
+		delete(col.subs, ch)
+		col.mu.Unlock()
+	}
+}
+
+func (col *Collector) Run(ctx context.Context) {
+	col.loadHistory()
+	if len(col.history) == 0 && col.c.HasUser() {
+		col.prefillHistory(ctx)
+	}
+	today := time.Now().YearDay()
+	col.peakDay = today
+	for _, p := range col.history {
+		if time.Unix(p.T, 0).YearDay() == today {
+			col.peakRx, col.peakTx = max(col.peakRx, p.Rx), max(col.peakTx, p.Tx)
+		}
+	}
+	t := time.NewTicker(col.cfg.PollInterval)
+	defer t.Stop()
+	save := time.NewTicker(5 * time.Minute)
+	defer save.Stop()
+	col.poll(ctx)
+	for {
+		select {
+		case <-ctx.Done():
+			col.saveHistory()
+			return
+		case <-t.C:
+			col.poll(ctx)
+		case <-save.C:
+			col.saveHistory()
+		}
+	}
+}
+
+func (col *Collector) poll(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, col.cfg.PollInterval+30*time.Second)
+	defer cancel()
+
+	s := Snapshot{
+		UpdatedAt: time.Now(),
+		Mode:      col.cfg.Mode(),
+		Site:      col.cfg.Site,
+		Sources:   map[string]string{},
+		Threshold: col.cfg.SpeedtestThreshold,
+		WAN:       WAN{Status: "unknown", Latency: -1},
+		Gateway:   Gateway{CPU: -1, Mem: -1, Temp: -1},
+	}
+
+	if col.c.HasUser() {
+		col.pollLegacy(ctx, &s)
+		if time.Since(col.lastSlow) >= col.cfg.SlowInterval {
+			col.pollSlow(ctx)
+			col.lastSlow = time.Now()
+		}
+	} else {
+		col.pollIntegration(ctx, &s)
+		for _, k := range []string{"events", "alerts", "apps", "speedtests"} {
+			col.slow.sources[k] = "needs a local read-only user (UNIFI_USER)"
+		}
+	}
+
+	s.Events, s.Alerts, s.Threats, s.Apps, s.SpeedTests = col.slow.events, col.slow.alerts, col.slow.threats, col.slow.apps, col.slow.tests
+	for k, v := range col.slow.sources {
+		s.Sources[k] = v
+	}
+
+	if s.WAN.HasRates {
+		col.record(s.UpdatedAt, s.WAN.RxBps, s.WAN.TxBps)
+	}
+	s.WAN.PeakRx, s.WAN.PeakTx = col.peakRx, col.peakTx
+	s.History = col.history
+
+	b, _ := json.Marshal(s)
+	col.mu.Lock()
+	col.snap = s
+	for ch := range col.subs {
+		select {
+		case ch <- b:
+		default: // slow browser: it gets the next one
+		}
+	}
+	col.mu.Unlock()
+}
+
+func (col *Collector) record(now time.Time, rx, tx float64) {
+	if now.YearDay() != col.peakDay {
+		col.peakDay, col.peakRx, col.peakTx = now.YearDay(), 0, 0
+	}
+	if rx > col.peakRx {
+		col.peakRx = rx
+	}
+	if tx > col.peakTx {
+		col.peakTx = tx
+	}
+	col.history = append(col.history, Point{T: now.Unix(), Rx: rx, Tx: tx})
+	cut := now.Add(-historyWindow).Unix()
+	i := 0
+	for i < len(col.history) && col.history[i].T < cut {
+		i++
+	}
+	if i > 0 {
+		col.history = append([]Point(nil), col.history[i:]...)
+	}
+}
+
+// ---------- legacy API (local user) ----------
+
+func (col *Collector) pollLegacy(ctx context.Context, s *Snapshot) {
+	var wg sync.WaitGroup
+	var health, devices, clients, nets, known []map[string]any
+	var eh, ed, ec, en error
+	wg.Add(4)
+	go func() { defer wg.Done(); health, eh = col.c.Legacy(ctx, "stat/health", nil) }()
+	go func() { defer wg.Done(); devices, ed = col.c.Legacy(ctx, "stat/device", nil) }()
+	go func() { defer wg.Done(); clients, ec = col.c.Legacy(ctx, "stat/sta", nil) }()
+	go func() { defer wg.Done(); nets, en = col.c.Legacy(ctx, "rest/networkconf", nil) }()
+	wg.Wait()
+	known, _ = col.c.Legacy(ctx, "rest/user", nil)
+	s.Counts.Known = len(known)
+
+	setSource(s, "overview", eh)
+	setSource(s, "devices", ed)
+	setSource(s, "clients", ec)
+	if en != nil {
+		log.Printf("network list: %v", en)
+	}
+
+	for _, h := range health {
+		switch str(h, "subsystem") {
+		case "wan":
+			s.WAN.Status = map[bool]string{true: "ok", false: "down"}[str(h, "status") == "ok"]
+			s.WAN.IP = str(h, "wan_ip")
+			s.WAN.ISP = str(h, "isp_name", "isp_organization")
+			s.WAN.RxBps = num(h, "rx_bytes-r") * 8
+			s.WAN.TxBps = num(h, "tx_bytes-r") * 8
+			s.WAN.HasRates = has(h, "rx_bytes-r")
+			gs := obj(h, "gw_system-stats")
+			if has(gs, "cpu") {
+				s.Gateway.CPU, s.Gateway.Mem = num(gs, "cpu"), num(gs, "mem")
+			}
+			s.WAN.Uptime = int64(num(gs, "uptime"))
+			s.Gateway.Name, s.Gateway.Version = str(h, "gw_name"), str(h, "gw_version")
+			if up := obj(obj(h, "uptime_stats"), "WAN"); s.WAN.Latency < 0 && has(up, "latency_average") {
+				s.WAN.Latency = num(up, "latency_average")
+			}
+		case "www":
+			if has(h, "latency") {
+				s.WAN.Latency = num(h, "latency")
+			}
+			s.WAN.Drops = num(h, "drops")
+		}
+	}
+
+	byMAC := map[string]string{}
+	for _, d := range devices {
+		dev := Device{
+			ID:      str(d, "_id"),
+			Name:    str(d, "name", "model"),
+			Model:   str(d, "model"),
+			Type:    deviceType(str(d, "type")),
+			MAC:     str(d, "mac"),
+			IP:      str(d, "ip"),
+			Version: str(d, "version"),
+			Online:  num(d, "state") == 1,
+			Uptime:  int64(num(d, "uptime")),
+			CPU:     num(obj(d, "system-stats"), "cpu"),
+			Mem:     num(obj(d, "system-stats"), "mem"),
+			Clients: int(num(d, "num_sta", "user-num_sta")),
+		}
+		if boolean(d, "upgradable") {
+			dev.Upgrade = firstOr(str(d, "upgrade_to_firmware"), "available")
+			s.Counts.Updates++
+		}
+		for _, p := range list(d, "port_table") {
+			port := Port{
+				Idx: int(num(p, "port_idx")), Name: str(p, "name"),
+				Up: boolean(p, "up"), Speed: int(num(p, "speed")),
+				SFP: str(p, "media") == "SFP+" || str(p, "media") == "SFP" || boolean(p, "sfp_found"),
+			}
+			if boolean(p, "poe_enable") || str(p, "poe_mode") == "auto" {
+				port.PoE = num(p, "poe_power")
+			}
+			dev.PoEUsed += port.PoE
+			dev.Ports = append(dev.Ports, port)
+		}
+		dev.PoEBudget = num(d, "total_max_power")
+		if dev.Type == "gateway" {
+			s.Gateway.Name = firstOr(dev.Name, s.Gateway.Name)
+			s.Gateway.Model = dev.Model
+			s.Gateway.Uptime = dev.Uptime
+			if s.Gateway.CPU < 0 {
+				s.Gateway.CPU, s.Gateway.Mem = dev.CPU, dev.Mem
+			}
+			s.Gateway.Temp = temperature(d)
+			if s.WAN.Uptime == 0 {
+				s.WAN.Uptime = dev.Uptime
+			}
+			for _, w := range []string{"wan1", "wan2"} {
+				switch v6 := obj(d, w)["ipv6"].(type) {
+				case []any:
+					s.WAN.IPv6 = s.WAN.IPv6 || len(v6) > 0
+				case string:
+					s.WAN.IPv6 = s.WAN.IPv6 || v6 != ""
+				}
+			}
+		}
+		byMAC[dev.MAC] = dev.Name
+		s.Devices = append(s.Devices, dev)
+		s.Counts.Devices++
+		if dev.Online {
+			s.Counts.DevicesOnline++
+		}
+	}
+	sortDevices(s.Devices)
+
+	netByID := map[string]Network{}
+	for _, n := range nets {
+		if p := str(n, "purpose"); p == "wan" || p == "vpn-client" || p == "remote-user-vpn" || p == "site-vpn" {
+			continue
+		}
+		vlan := int(num(n, "vlan"))
+		if !boolean(n, "vlan_enabled") && vlan == 0 {
+			vlan = 1
+		}
+		netByID[str(n, "_id")] = Network{Name: str(n, "name"), VLAN: vlan}
+	}
+
+	counts := map[string]*Network{}
+	for _, c := range clients {
+		wired := boolean(c, "is_wired")
+		cl := Client{
+			Name:     firstOr(str(c, "name", "hostname", "display_name"), str(c, "oui"), str(c, "mac")),
+			MAC:      str(c, "mac"),
+			IP:       str(c, "ip", "last_ip"),
+			Wired:    wired,
+			Uptime:   int64(num(c, "uptime")),
+			RxBps:    num(c, "tx_bytes-r") * 8, // the console counts from its own side
+			TxBps:    num(c, "rx_bytes-r") * 8,
+			Bytes24h: num(c, "tx_bytes") + num(c, "rx_bytes"),
+		}
+		if n, ok := netByID[str(c, "network_id")]; ok {
+			cl.Network, cl.VLAN = n.Name, n.VLAN
+		} else {
+			cl.Network = str(c, "network")
+			cl.VLAN = int(num(c, "vlan"))
+		}
+		if wired {
+			speed := ""
+			if r := num(c, "wired_rate_mbps"); r > 0 {
+				speed = linkSpeed(int(r))
+			}
+			port := ""
+			if p := num(c, "sw_port"); p > 0 {
+				port = "port " + itoa(int(p))
+			}
+			cl.Via = join(firstOr(byMAC[str(c, "sw_mac")], "Wired"), port, speed)
+			s.Counts.Wired++
+		} else {
+			cl.Signal = int(num(c, "signal", "rssi"))
+			cl.Via = join(firstOr(byMAC[str(c, "ap_mac")], str(c, "essid")), band(str(c, "radio")), wifiGen(str(c, "radio_proto")))
+			s.Counts.Wifi++
+		}
+		s.Clients = append(s.Clients, cl)
+		key := cl.Network
+		if counts[key] == nil {
+			counts[key] = &Network{Name: cl.Network, VLAN: cl.VLAN}
+		}
+		counts[key].Clients++
+	}
+	s.Counts.Clients = len(s.Clients)
+	if s.Counts.Known < s.Counts.Clients {
+		s.Counts.Known = s.Counts.Clients
+	}
+	sort.Slice(s.Clients, func(i, j int) bool { return s.Clients[i].Bytes24h > s.Clients[j].Bytes24h })
+	for _, n := range counts {
+		s.Networks = append(s.Networks, *n)
+	}
+	sort.Slice(s.Networks, func(i, j int) bool { return s.Networks[i].VLAN < s.Networks[j].VLAN })
+}
+
+func (col *Collector) pollSlow(ctx context.Context) {
+	now := time.Now()
+	src := map[string]string{}
+	var srcMu sync.Mutex
+	set := func(k, v string) { srcMu.Lock(); src[k] = v; srcMu.Unlock() }
+	var wg sync.WaitGroup
+	wg.Add(4)
+
+	go func() { // traffic identification by category
+		defer wg.Done()
+		data, err := col.c.Legacy(ctx, "stat/sitedpi", map[string]any{"type": "by_cat"})
+		set("apps", status(err))
+		if err != nil || len(data) == 0 {
+			if err == nil {
+				set("apps", "no data: turn on Traffic Identification")
+			}
+			return
+		}
+		agg := map[string]float64{}
+		for _, c := range list(data[0], "by_cat") {
+			name, ok := dpiCategories[int(num(c, "cat"))]
+			if !ok {
+				name = "Category " + itoa(int(num(c, "cat")))
+			}
+			agg[name] += num(c, "rx_bytes") + num(c, "tx_bytes")
+		}
+		apps := make([]App, 0, len(agg))
+		for n, b := range agg {
+			apps = append(apps, App{Name: n, Bytes: b})
+		}
+		sort.Slice(apps, func(i, j int) bool { return apps[i].Bytes > apps[j].Bytes })
+		if len(apps) > 8 {
+			apps = apps[:8]
+		}
+		col.slow.apps = apps
+	}()
+
+	go func() { // speed tests, last 7 days
+		defer wg.Done()
+		data, err := col.c.Legacy(ctx, "stat/report/archive.speedtest", map[string]any{
+			"attrs": []string{"xput_download", "xput_upload", "latency", "time"},
+			"start": now.Add(-7 * 24 * time.Hour).UnixMilli(), "end": now.UnixMilli(),
+		})
+		set("speedtests", status(err))
+		if err != nil {
+			return
+		}
+		tests := make([]SpeedTest, 0, len(data))
+		for _, d := range data {
+			tests = append(tests, SpeedTest{Time: int64(num(d, "time")), Down: num(d, "xput_download"), Up: num(d, "xput_upload"), Latency: num(d, "latency")})
+		}
+		sort.Slice(tests, func(i, j int) bool { return tests[i].Time < tests[j].Time })
+		col.slow.tests = tests
+	}()
+
+	go func() { // IDS/IPS
+		defer wg.Done()
+		data, err := col.c.Legacy(ctx, "stat/ips/event", map[string]any{
+			"start": now.Add(-7 * 24 * time.Hour).UnixMilli(), "end": now.UnixMilli(), "_limit": 10000,
+		})
+		set("alerts", status(err))
+		if err != nil {
+			return
+		}
+		countries := map[string]int{}
+		alerts := make([]Alert, 0, len(data))
+		for _, d := range data {
+			a := Alert{
+				Time:      int64(num(d, "timestamp", "time")),
+				Signature: str(d, "inner_alert_signature", "msg"),
+				Source:    str(d, "src_ip"),
+				Country:   str(d, "src_ip_country", "srcipCountry"),
+				Dest:      str(d, "dest_ip"),
+				Action:    strings.Title(firstOr(str(d, "inner_alert_action"), "logged")), //nolint:staticcheck
+			}
+			switch int(num(d, "inner_alert_severity")) {
+			case 1:
+				a.Severity = "High"
+			case 2:
+				a.Severity = "Medium"
+			default:
+				a.Severity = "Low"
+			}
+			if a.Time > 0 && a.Time < 1e12 {
+				a.Time *= 1000
+			}
+			if a.Country != "" {
+				countries[a.Country]++
+			}
+			alerts = append(alerts, a)
+		}
+		sort.Slice(alerts, func(i, j int) bool { return alerts[i].Time > alerts[j].Time })
+		top, topN := "", 0
+		for c, n := range countries {
+			if n > topN {
+				top, topN = c, n
+			}
+		}
+		col.slow.threats = Threats{Count7d: len(alerts), TopCountry: top}
+		if len(alerts) > 50 {
+			alerts = alerts[:50]
+		}
+		col.slow.alerts = alerts
+	}()
+
+	go func() { // events
+		defer wg.Done()
+		ev, err := col.events(ctx, now)
+		set("events", status(err))
+		if err == nil {
+			col.slow.events = ev
+		}
+	}()
+	wg.Wait()
+
+	// IPS mode from the site settings (read-only).
+	if set, err := col.c.Legacy(ctx, "get/setting/ips", nil); err == nil && len(set) > 0 {
+		mode := str(set[0], "ips_mode")
+		col.slow.threats.Mode = map[string]string{"ips": "Prevention", "ids": "Detection", "ipsInline": "Prevention", "disabled": "Off"}[mode]
+		if col.slow.threats.Mode == "" {
+			col.slow.threats.Mode = mode
+		}
+	}
+	col.slow.sources = src
+}
+
+// events tries the older stat/event endpoint, then the newer system log.
+func (col *Collector) events(ctx context.Context, now time.Time) ([]Event, error) {
+	data, err := col.c.Legacy(ctx, "stat/event?_limit=30&within=48", nil)
+	if err == nil && len(data) > 0 {
+		out := make([]Event, 0, len(data))
+		for _, d := range data {
+			key := str(d, "key")
+			out = append(out, Event{Time: int64(num(d, "time")), Message: str(d, "msg"), Category: eventCategory(key), Level: eventLevel(key)})
+		}
+		return out, nil
+	}
+	raw, err2 := col.c.V2(ctx, "system-log/all", map[string]any{
+		"timestampFrom": now.Add(-48 * time.Hour).UnixMilli(), "timestampTo": now.UnixMilli(),
+		"pageSize": 30, "pageNumber": 0,
+	})
+	if err2 != nil {
+		if err != nil {
+			return nil, err
+		}
+		return nil, err2
+	}
+	var page struct {
+		Data []map[string]any `json:"data"`
+	}
+	if json.Unmarshal(raw, &page) != nil {
+		return nil, err
+	}
+	out := make([]Event, 0, len(page.Data))
+	for _, d := range page.Data {
+		key := str(d, "key", "type")
+		out = append(out, Event{
+			Time:     int64(num(d, "timestamp", "time")),
+			Message:  firstOr(str(d, "message", "msg", "title"), key),
+			Category: firstOr(str(d, "category"), eventCategory(key)),
+			Level:    levelFromSeverity(str(d, "severity"), key),
+		})
+	}
+	return out, nil
+}
+
+// prefillHistory loads the last 24 h of WAN traffic from the console's
+// 5-minute reports, so the chart isn't empty after a restart.
+func (col *Collector) prefillHistory(ctx context.Context) {
+	now := time.Now()
+	data, err := col.c.Legacy(ctx, "stat/report/5minutes.gw", map[string]any{
+		"attrs": []string{"time", "wan-rx_bytes", "wan-tx_bytes"},
+		"start": now.Add(-historyWindow).UnixMilli(), "end": now.UnixMilli(),
+	})
+	if err != nil {
+		log.Printf("history prefill skipped: %v", err)
+		return
+	}
+	for _, d := range data {
+		col.history = append(col.history, Point{
+			T:  int64(num(d, "time")) / 1000,
+			Rx: num(d, "wan-rx_bytes") * 8 / 300,
+			Tx: num(d, "wan-tx_bytes") * 8 / 300,
+		})
+	}
+	sort.Slice(col.history, func(i, j int) bool { return col.history[i].T < col.history[j].T })
+}
+
+// ---------- Integration API (API key only) ----------
+
+type iSite struct {
+	ID                string `json:"id"`
+	InternalReference string `json:"internalReference"`
+	Name              string `json:"name"`
+}
+
+type iDevice struct {
+	ID                string   `json:"id"`
+	Name              string   `json:"name"`
+	Model             string   `json:"model"`
+	MAC               string   `json:"macAddress"`
+	IP                string   `json:"ipAddress"`
+	State             string   `json:"state"`
+	Features          []string `json:"features"`
+	FirmwareVersion   string   `json:"firmwareVersion"`
+	FirmwareUpdatable bool     `json:"firmwareUpdatable"`
+}
+
+type iStats struct {
+	UptimeSec float64 `json:"uptimeSec"`
+	CPU       float64 `json:"cpuUtilizationPct"`
+	Mem       float64 `json:"memoryUtilizationPct"`
+	Uplink    struct {
+		Tx float64 `json:"txRateBps"`
+		Rx float64 `json:"rxRateBps"`
+	} `json:"uplink"`
+}
+
+type iClient struct {
+	Type     string `json:"type"`
+	Name     string `json:"name"`
+	IP       string `json:"ipAddress"`
+	MAC      string `json:"macAddress"`
+	Uplink   string `json:"uplinkDeviceId"`
+	Connects string `json:"connectedAt"`
+}
+
+func (col *Collector) pollIntegration(ctx context.Context, s *Snapshot) {
+	if col.siteID == "" {
+		sites, err := unifi.All[iSite](ctx, col.c, "sites")
+		if err != nil {
+			setSource(s, "overview", err)
+			return
+		}
+		for _, st := range sites {
+			if st.InternalReference == col.cfg.Site || col.siteID == "" {
+				col.siteID = st.ID
+			}
+		}
+	}
+	base := "sites/" + col.siteID
+
+	devs, err := unifi.All[iDevice](ctx, col.c, base+"/devices")
+	setSource(s, "devices", err)
+	byID := map[string]string{}
+	for _, d := range devs {
+		var detail iDevice
+		if col.c.Integration(ctx, base+"/devices/"+d.ID, &detail) == nil {
+			d.FirmwareVersion, d.FirmwareUpdatable = detail.FirmwareVersion, detail.FirmwareUpdatable
+		}
+		var st iStats
+		_ = col.c.Integration(ctx, base+"/devices/"+d.ID+"/statistics/latest", &st)
+		dev := Device{
+			ID: d.ID, Name: firstOr(d.Name, d.Model), Model: d.Model, MAC: d.MAC, IP: d.IP,
+			Version: d.FirmwareVersion, Online: d.State == "ONLINE",
+			Uptime: int64(st.UptimeSec), CPU: st.CPU, Mem: st.Mem, Type: "other",
+		}
+		for _, f := range d.Features {
+			switch f {
+			case "gateway":
+				dev.Type = "gateway"
+			case "switching":
+				if dev.Type == "other" {
+					dev.Type = "switch"
+				}
+			case "accessPoint":
+				if dev.Type == "other" {
+					dev.Type = "ap"
+				}
+			}
+		}
+		if d.FirmwareUpdatable {
+			dev.Upgrade = "available"
+			s.Counts.Updates++
+		}
+		if dev.Type == "gateway" {
+			s.Gateway = Gateway{Name: dev.Name, Model: dev.Model, Version: dev.Version, CPU: st.CPU, Mem: st.Mem, Temp: -1, Uptime: dev.Uptime}
+			s.WAN.Status = map[bool]string{true: "ok", false: "down"}[dev.Online]
+			s.WAN.Uptime = dev.Uptime
+			// The gateway's uplink is the WAN: it receives downloads, sends uploads.
+			s.WAN.RxBps, s.WAN.TxBps, s.WAN.HasRates = st.Uplink.Rx, st.Uplink.Tx, st.Uplink.Rx+st.Uplink.Tx > 0
+		}
+		byID[d.ID] = dev.Name
+		s.Devices = append(s.Devices, dev)
+		s.Counts.Devices++
+		if dev.Online {
+			s.Counts.DevicesOnline++
+		}
+	}
+	sortDevices(s.Devices)
+	setSource(s, "overview", err)
+
+	cls, err := unifi.All[iClient](ctx, col.c, base+"/clients")
+	setSource(s, "clients", err)
+	for _, c := range cls {
+		cl := Client{Name: firstOr(c.Name, c.MAC), MAC: c.MAC, IP: c.IP, Wired: c.Type == "WIRED", Via: byID[c.Uplink]}
+		if t, err := time.Parse(time.RFC3339, c.Connects); err == nil {
+			cl.Uptime = int64(time.Since(t).Seconds())
+		}
+		if cl.Wired {
+			s.Counts.Wired++
+		} else if c.Type == "WIRELESS" {
+			s.Counts.Wifi++
+		}
+		s.Clients = append(s.Clients, cl)
+	}
+	s.Counts.Clients, s.Counts.Known = len(s.Clients), len(s.Clients)
+}
+
+// ---------- helpers ----------
+
+func setSource(s *Snapshot, k string, err error) {
+	if prev, ok := s.Sources[k]; ok && prev != "ok" && err == nil {
+		return
+	}
+	s.Sources[k] = status(err)
+}
+
+func status(err error) string {
+	if err != nil {
+		return err.Error()
+	}
+	return "ok"
+}
+
+func firstOr(v ...string) string {
+	for _, s := range v {
+		if s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+func itoa(i int) string { return strconv.Itoa(i) }
+
+func fmtInt(i int) string { return strconv.Itoa(i) }
+
+func linkSpeed(mbps int) string {
+	switch {
+	case mbps >= 1000 && mbps%1000 == 0:
+		return fmtInt(mbps/1000) + " GbE"
+	case mbps == 2500:
+		return "2.5 GbE"
+	case mbps >= 1000:
+		return fmtInt(mbps/1000) + " GbE"
+	}
+	return fmtInt(mbps) + " Mbps"
+}
+
+func temperature(d map[string]any) float64 {
+	for _, t := range list(d, "temperatures") {
+		if n := strings.ToLower(str(t, "name")); n == "cpu" || n == "local" || n == "board" {
+			return num(t, "value")
+		}
+	}
+	if ts := list(d, "temperatures"); len(ts) > 0 {
+		return num(ts[0], "value")
+	}
+	if has(d, "general_temperature") {
+		return num(d, "general_temperature")
+	}
+	return -1
+}
+
+func sortDevices(ds []Device) {
+	rank := map[string]int{"gateway": 0, "switch": 1, "ap": 2, "other": 3}
+	sort.SliceStable(ds, func(i, j int) bool {
+		if rank[ds[i].Type] != rank[ds[j].Type] {
+			return rank[ds[i].Type] < rank[ds[j].Type]
+		}
+		return ds[i].Name < ds[j].Name
+	})
+}
+
+func eventCategory(key string) string {
+	switch {
+	case strings.HasPrefix(key, "EVT_IPS"):
+		return "Threat management"
+	case strings.HasPrefix(key, "EVT_WU"), strings.HasPrefix(key, "EVT_LU"), strings.HasPrefix(key, "EVT_WG"), strings.HasPrefix(key, "EVT_LG"):
+		return "Client"
+	case strings.HasPrefix(key, "EVT_GW"):
+		return "Gateway"
+	case strings.HasPrefix(key, "EVT_AP"), strings.HasPrefix(key, "EVT_SW"):
+		return "Device"
+	case strings.HasPrefix(key, "EVT_AD"):
+		return "Admin"
+	}
+	return "System"
+}
+
+func eventLevel(key string) string {
+	k := strings.ToLower(key)
+	switch {
+	case strings.Contains(k, "ips"), strings.Contains(k, "lost"), strings.Contains(k, "disconnect"), strings.Contains(k, "fail"):
+		return "alert"
+	case strings.Contains(k, "restart"), strings.Contains(k, "upgrade"), strings.Contains(k, "roam"):
+		return "warn"
+	case strings.Contains(k, "connected"), strings.Contains(k, "speedtest"):
+		return "ok"
+	}
+	return "info"
+}
+
+func levelFromSeverity(sev, key string) string {
+	switch strings.ToUpper(sev) {
+	case "HIGH", "VERY_HIGH", "CRITICAL":
+		return "alert"
+	case "MEDIUM":
+		return "warn"
+	}
+	return eventLevel(key)
+}
+
+// ---------- history on disk ----------
+
+func (col *Collector) historyPath() string { return filepath.Join(col.cfg.DataDir, "history.json") }
+
+func (col *Collector) loadHistory() {
+	b, err := os.ReadFile(col.historyPath())
+	if err != nil {
+		return
+	}
+	var h []Point
+	if json.Unmarshal(b, &h) == nil {
+		cut := time.Now().Add(-historyWindow).Unix()
+		for _, p := range h {
+			if p.T >= cut {
+				col.history = append(col.history, p)
+			}
+		}
+	}
+}
+
+func (col *Collector) saveHistory() {
+	if err := os.MkdirAll(col.cfg.DataDir, 0o755); err != nil {
+		return
+	}
+	b, _ := json.Marshal(col.history)
+	tmp := col.historyPath() + ".tmp"
+	if os.WriteFile(tmp, b, 0o644) == nil {
+		_ = os.Rename(tmp, col.historyPath())
+	}
+}

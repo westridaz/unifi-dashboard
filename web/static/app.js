@@ -1,0 +1,322 @@
+'use strict';
+
+// ---------- state ----------
+let snap = null;
+const ui = { view: 'overview', q: '', net: '', sort: 'bytes', dir: -1, alerts: 15 };
+
+// ---------- helpers ----------
+const $ = (s) => document.querySelector(s);
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+function rate(bps) {
+  if (!(bps >= 0)) return ['–', ''];
+  if (bps >= 1e9) return [(bps / 1e9).toFixed(2), 'Gbps'];
+  if (bps >= 1e6) return [(bps / 1e6).toFixed(bps >= 1e8 ? 0 : 1), 'Mbps'];
+  if (bps >= 1e3) return [(bps / 1e3).toFixed(0), 'kbps'];
+  return [bps.toFixed(0), 'bps'];
+}
+const rateStr = (b) => rate(b).join(' ');
+function bytes(b) {
+  if (!(b > 0)) return '0 B';
+  const u = ['B', 'KB', 'MB', 'GB', 'TB'];
+  const i = Math.min(Math.floor(Math.log(b) / Math.log(1000)), u.length - 1);
+  return (b / 1000 ** i).toFixed(i >= 3 ? 1 : 0) + ' ' + u[i];
+}
+function dur(s) {
+  if (!(s > 0)) return '–';
+  const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
+  if (d) return h ? `${d} d ${h} h` : `${d} d`;
+  if (h) return m ? `${h} h ${m} min` : `${h} h`;
+  return `${m} min`;
+}
+const hhmm = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+function when(ms) {
+  const d = new Date(ms), now = new Date();
+  return d.toDateString() === now.toDateString() ? hhmm(ms) : d.toLocaleDateString([], { day: 'numeric', month: 'short' }) + ' ' + hhmm(ms);
+}
+const pct = (v) => Math.max(0, Math.min(100, v || 0));
+const ok = (k) => !snap.sources || !snap.sources[k] || snap.sources[k] === 'ok';
+const unavailable = (k) => `<div class="unavailable">Not available: ${esc(snap.sources[k])}</div>`;
+
+const palette = [
+  ['var(--green-soft)', '#56d364'], ['var(--blue-soft)', 'var(--blue)'], ['var(--amber-soft)', 'var(--amber)'],
+  ['var(--purple-soft)', 'var(--purple)'], ['#2b2b2b', '#c9d1d9'], ['var(--red-soft)', '#ff7b72'],
+];
+const netColor = {};
+function chip(name) {
+  if (!name) return '<span class="muted">–</span>';
+  if (!(name in netColor)) {
+    const i = (snap.networks || []).findIndex((n) => n.name === name);
+    netColor[name] = palette[(i >= 0 ? i : Object.keys(netColor).length) % palette.length];
+  }
+  const [bg, fg] = netColor[name];
+  return `<span class="chip" style="background:${bg};color:${fg}">${esc(name)}</span>`;
+}
+function signal(dbm) {
+  if (!dbm) return '<span class="muted">Wired</span>';
+  const c = dbm >= -60 ? 'var(--green)' : dbm >= -72 ? 'var(--amber)' : 'var(--red)';
+  return `<span style="color:${c}">${dbm} dBm</span>`;
+}
+
+const models = { UDMPROSE: 'UDM SE', UDMPRO: 'UDM Pro', UDM: 'UDM', UDR: 'UDR', UDMPROMAX: 'UDM Pro Max', UCGMAX: 'UCG Max', UCGULTRA: 'UCG Ultra', UXG: 'UXG' };
+const model = (m) => models[m] || m || '';
+
+// ---------- charts ----------
+function throughputChart(points) {
+  if (!points || points.length < 2) return '<div class="unavailable">Collecting data, the chart fills in as polls come in.</div>';
+  const W = 900, H = 220, pad = 6;
+  const t0 = points[0].t, t1 = points[points.length - 1].t, span = Math.max(1, t1 - t0);
+  const max = Math.max(1, ...points.map((p) => Math.max(p.rx, p.tx))) * 1.1;
+  // downsample to ~300 points (max per bucket keeps the peaks)
+  const step = Math.max(1, Math.ceil(points.length / 300));
+  const pts = [];
+  for (let i = 0; i < points.length; i += step) {
+    const b = points.slice(i, i + step);
+    pts.push({ t: b[b.length - 1].t, rx: Math.max(...b.map((p) => p.rx)), tx: Math.max(...b.map((p) => p.tx)) });
+  }
+  const x = (t) => ((t - t0) / span) * W;
+  const y = (v) => H - pad - (v / max) * (H - pad * 2);
+  const line = (k) => pts.map((p, i) => `${i ? 'L' : 'M'}${x(p.t).toFixed(1)},${y(p[k]).toFixed(1)}`).join(' ');
+  const rx = line('rx');
+  const grid = [0.25, 0.5, 0.75].map((f) => `<line x1="0" x2="${W}" y1="${(H * f).toFixed(0)}" y2="${(H * f).toFixed(0)}"/>`).join('');
+  const ticks = [];
+  const tick = (ms) => span < 1800 ? new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : hhmm(ms);
+  for (let i = 0; i <= 6; i++) ticks.push(`<span>${i === 6 ? 'now' : tick((t0 + (span * i) / 6) * 1000)}</span>`);
+  return `<div style="position:relative">
+    <svg role="img" aria-label="WAN throughput, peak ${esc(rateStr(max / 1.1))}" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="width:100%;height:220px;display:block">
+      <g stroke="#21262d" stroke-width="1">${grid}<line x1="0" x2="${W}" y1="${H - 1}" y2="${H - 1}"/></g>
+      <path d="${rx} L${W},${H} L0,${H}Z" fill="#3dd6c4" fill-opacity=".12"/>
+      <path d="${rx}" fill="none" stroke="#3dd6c4" stroke-width="2" vector-effect="non-scaling-stroke"/>
+      <path d="${line('tx')}" fill="none" stroke="#f5a524" stroke-width="2" vector-effect="non-scaling-stroke"/>
+    </svg>
+    <div class="tiny mono" style="position:absolute;top:2px;left:4px">${esc(rateStr(max / 1.1))}</div>
+  </div>
+  <div class="mono tiny" style="display:flex;justify-content:space-between;margin-top:6px">${ticks.join('')}</div>`;
+}
+
+// ---------- views ----------
+const views = {
+  overview() {
+    const w = snap.wan, g = snap.gateway, c = snap.counts;
+    const [dn, du] = rate(w.rxBps), [un, uu] = rate(w.txBps);
+    const wanOk = w.status === 'ok';
+    const hasBytes = snap.clients.some((c) => c.bytes > 0);
+    const top = [...snap.clients].sort((a, b) => hasBytes ? b.bytes - a.bytes : b.uptime - a.uptime).slice(0, 5);
+    const tile = (label, inner, note) => `<div class="card tile"><div class="label">${label}</div>${inner}<div class="note">${note}</div></div>`;
+    const meter = (label, v, unit, color) => `<div class="card tile"><div class="label">${label}</div><div class="mono" style="font-size:20px;margin-top:6px">${v < 0 ? '–' : Math.round(v) + ' ' + unit}</div><div class="bar"><div style="width:${pct(v)}%;background:${color}"></div></div></div>`;
+
+    return `
+    <div class="head"><div><h1>Overview</h1><p class="sub">${esc(g.name || 'Gateway')}${g.model ? ' · ' + esc(model(g.model)) : ''}${g.version ? ' · UniFi OS ' + esc(g.version) : ''}</p></div></div>
+    <section aria-label="Key figures" class="grid g-tiles">
+      ${tile(esc(w.isp || 'Internet'), `<div style="display:flex;align-items:center;gap:8px;margin-top:8px"><span class="dot ${wanOk ? 'dot-green' : w.status === 'down' ? 'dot-red' : 'dot-grey'}" style="width:10px;height:10px"></span><span style="font-size:22px;font-weight:700">${wanOk ? 'Online' : w.status === 'down' ? 'Down' : 'Unknown'}</span></div>`,
+        `${w.ipv6 ? 'IPv4 + IPv6' : 'IPv4'}${w.uptime ? ' · up ' + dur(w.uptime) : ''}`)}
+      ${tile('Download now', `<div class="big" style="color:var(--accent)">${dn} <small>${du}</small></div>`, `Peak today ${rateStr(w.peakRx)}`)}
+      ${tile('Upload now', `<div class="big" style="color:var(--amber)">${un} <small>${uu}</small></div>`, `Peak today ${rateStr(w.peakTx)}`)}
+      ${tile('Latency', `<div class="big">${w.latency >= 0 ? Math.round(w.latency) : '–'} <small>ms</small></div>`, w.drops ? `${w.drops} drops` : 'To the internet')}
+      ${tile('Clients online', `<div class="big">${c.clients}</div>`, `${c.wifi} Wi-Fi · ${c.wired} wired`)}
+    </section>
+    <section class="card">
+      <div class="card-head"><h2>WAN throughput · 24 h</h2><div class="legend"><span><i class="sw" style="background:var(--accent)"></i>Download</span><span><i class="sw" style="background:var(--amber)"></i>Upload</span></div></div>
+      ${throughputChart(snap.history)}
+    </section>
+    <section class="grid g-two">
+      <div class="card">
+        <div class="card-head"><h2>${hasBytes ? 'Top clients' : 'Clients'}</h2><a href="#/clients">All clients</a></div>
+        ${ok('clients') ? `<div class="scroll"><table class="t"><thead><tr><th scope="col">Client</th><th scope="col">${hasBytes ? 'Network' : 'Connected via'}</th><th scope="col" class="r">${hasBytes ? 'Traffic' : 'Uptime'}</th></tr></thead><tbody>
+          ${top.map((cl) => `<tr><td>${esc(cl.name)}</td><td>${hasBytes ? chip(cl.network) : esc(cl.via || (cl.wired ? 'Wired' : 'Wi-Fi'))}</td><td class="r mono">${hasBytes ? bytes(cl.bytes) : dur(cl.uptime)}</td></tr>`).join('') || '<tr><td colspan="3" class="muted">No clients</td></tr>'}
+        </tbody></table></div>` : unavailable('clients')}
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Recent events</h2><a href="#/security">Security</a></div>
+        ${ok('events') ? eventsList(snap.events.slice(0, 6)) : unavailable('events')}
+      </div>
+    </section>
+    <section aria-label="Gateway health" class="grid g-tiles">
+      ${meter('Gateway CPU', g.cpu, '%', 'var(--accent)')}
+      ${meter('Gateway memory', g.mem, '%', 'var(--accent)')}
+      ${g.temp >= 0 ? `<div class="card tile"><div class="label">Temperature</div><div class="mono" style="font-size:20px;margin-top:6px">${Math.round(g.temp)} °C</div><div class="bar"><div style="width:${pct(g.temp)}%;background:${g.temp > 75 ? 'var(--red)' : 'var(--amber)'}"></div></div></div>` : ''}
+      <div class="card tile"><div class="label">Devices</div><div class="mono" style="font-size:20px;margin-top:6px">${c.devicesOnline} / ${c.devices} online</div><div class="note">${c.updates ? c.updates + ' update' + (c.updates > 1 ? 's' : '') + ' available' : 'All up to date'}</div></div>
+    </section>`;
+  },
+
+  clients() {
+    if (!ok('clients')) return `<div class="head"><h1>Clients</h1></div>${unavailable('clients')}`;
+    const q = ui.q.toLowerCase();
+    let list = snap.clients.filter((c) => (!ui.net || c.network === ui.net) &&
+      (!q || [c.name, c.ip, c.mac, c.via, c.network].some((v) => (v || '').toLowerCase().includes(q))));
+    const key = { name: (c) => c.name.toLowerCase(), ip: (c) => c.ip.split('.').map((n) => n.padStart(3, '0')).join('.'), network: (c) => c.network, signal: (c) => c.signal || -999, now: (c) => c.rxBps + c.txBps, bytes: (c) => c.bytes, uptime: (c) => c.uptime }[ui.sort];
+    list.sort((a, b) => (key(a) > key(b) ? 1 : key(a) < key(b) ? -1 : 0) * ui.dir);
+    const th = (k, label, cls = '') => `<th scope="col" class="${cls}" aria-sort="${ui.sort === k ? (ui.dir > 0 ? 'ascending' : 'descending') : 'none'}"><button data-sort="${k}">${label}${ui.sort === k ? (ui.dir > 0 ? ' ↑' : ' ↓') : ''}</button></th>`;
+    const nets = snap.networks || [];
+    const filter = (name, label, n) => `<button class="filter" data-net="${esc(name)}" aria-pressed="${ui.net === name}"><div class="label">${esc(label)}</div><div class="mono" style="font-size:22px;margin-top:4px">${n}</div></button>`;
+
+    return `
+    <div class="head">
+      <div><h1>Clients</h1><p class="sub">${snap.counts.clients} online${snap.counts.known > snap.counts.clients ? ' · ' + snap.counts.known + ' known' : ''}</p></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><label for="q" class="sr">Search clients</label><input id="q" class="input" placeholder="Search name, IP, MAC or AP" value="${esc(ui.q)}" autocomplete="off"><button class="btn" id="csv">Export CSV</button></div>
+    </div>
+    ${nets.length ? `<section aria-label="Filter by network" class="grid" style="grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px">
+      ${filter('', 'All networks', snap.counts.clients)}
+      ${nets.map((n) => filter(n.name, n.name + (n.vlan ? ' · VLAN ' + n.vlan : ''), n.clients)).join('')}
+    </section>` : ''}
+    <section class="card" style="padding:8px 8px 4px">
+      <div class="scroll"><table class="t" style="min-width:900px">
+        <thead><tr>${th('name', 'Name')}${th('ip', 'IP address')}${th('network', 'Network')}<th scope="col">Connected via</th>${th('signal', 'Signal')}${th('now', '↓ / ↑ now', 'r')}${th('uptime', 'Uptime', 'r')}</tr></thead>
+        <tbody>${list.map((c) => `<tr>
+          <td><div style="font-weight:500">${esc(c.name)}</div><div class="sub2">${esc(c.mac)}</div></td>
+          <td class="mono">${esc(c.ip || '–')}</td><td>${chip(c.network)}</td><td>${esc(c.via || '–')}</td><td>${signal(c.signal)}</td>
+          <td class="r mono" style="white-space:nowrap">${rateStr(c.rxBps)} / ${rateStr(c.txBps)}</td><td class="r mono">${dur(c.uptime)}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">No clients match.</td></tr>'}
+        </tbody></table></div>
+      <div style="display:flex;justify-content:space-between;padding:12px;font-size:12px;color:var(--muted);flex-wrap:wrap;gap:8px"><span>Showing ${list.length} of ${snap.clients.length}</span><span>Signal: <span style="color:var(--green)">good</span> · <span style="color:var(--amber)">fair</span> · <span style="color:var(--red)">weak</span></span></div>
+    </section>`;
+  },
+
+  devices() {
+    if (!ok('devices')) return `<div class="head"><h1>Devices</h1></div>${unavailable('devices')}`;
+    const c = snap.counts;
+    const card = (d) => `<article class="card dev">
+      <div class="dev-head"><div><div style="display:flex;align-items:center;gap:8px"><span class="dot ${d.online ? (d.upgrade ? 'dot-amber' : 'dot-green') : 'dot-red'}"></span><h3>${esc(d.name)}</h3></div><div class="label" style="margin-top:4px">${esc(model(d.model))}${d.type !== 'other' ? ' · ' + d.type : ''}</div></div>
+        ${!d.online ? '<span class="chip" style="background:var(--red-soft);color:#ff7b72">Offline</span>' : d.upgrade ? `<span class="chip" style="background:var(--amber-soft);color:var(--amber)">Update${d.upgrade !== 'available' ? ' ' + esc(d.upgrade) : ' available'}</span>` : '<span class="chip" style="background:var(--green-soft);color:#56d364">Up to date</span>'}</div>
+      <div class="kv"><div><div>IP</div><div class="mono">${esc(d.ip || '–')}</div></div><div><div>Firmware</div><div class="mono">${esc(d.version || '–')}</div></div><div><div>Uptime</div><div class="mono">${dur(d.uptime)}</div></div><div><div>Clients</div><div class="mono">${d.type === 'gateway' ? '–' : d.clients}</div></div></div>
+      <div><div class="meter"><span class="muted">CPU</span><span class="mono">${Math.round(d.cpu)} %</span></div><div class="bar"><div style="width:${pct(d.cpu)}%"></div></div>
+      <div class="meter" style="margin-top:6px"><span class="muted">Memory</span><span class="mono">${Math.round(d.mem)} %</span></div><div class="bar"><div style="width:${pct(d.mem)}%"></div></div></div>
+    </article>`;
+    const portClass = (p) => !p.up ? '' : p.poe > 0 ? 'ppoe' : p.speed >= 2500 ? 'pfast' : p.speed >= 1000 ? 'p1g' : 'pslow';
+    const portLabel = (p) => !p.up ? '–' : p.poe > 0 ? p.poe.toFixed(1) + ' W' : p.speed >= 1000 ? p.speed / 1000 + 'G' : p.speed + 'M';
+    const switches = snap.devices.filter((d) => d.ports && d.ports.length && d.type !== 'ap');
+    return `
+    <div class="head"><div><h1>Devices</h1><p class="sub">${c.devices} adopted · ${c.devicesOnline === c.devices ? 'all online' : c.devices - c.devicesOnline + ' offline'}${c.updates ? ' · ' + c.updates + ' update' + (c.updates > 1 ? 's' : '') + ' available' : ''}</p></div></div>
+    <section aria-label="Adopted devices" class="grid g-cards">${snap.devices.map(card).join('')}</section>
+    ${switches.map((d) => `<section class="card">
+      <div class="card-head"><h2>${esc(d.name)} · ports</h2><div class="legend">
+        <span><i class="sw" style="width:10px;height:10px;border:1px solid var(--green);background:var(--green-soft)"></i>1 GbE</span>
+        <span><i class="sw" style="width:10px;height:10px;border:1px solid var(--accent);background:var(--accent-soft)"></i>2.5 GbE +</span>
+        <span><i class="sw" style="width:10px;height:10px;border:1px solid var(--red);background:var(--red-soft)"></i>Below 1 GbE</span>
+        <span><i class="sw" style="width:10px;height:10px;border:1px solid var(--amber);background:var(--amber-soft)"></i>PoE powering</span>
+        <span><i class="sw" style="width:10px;height:10px;border:1px solid var(--border)"></i>Down</span></div></div>
+      <div class="ports">${d.ports.map((p) => `<div class="port ${portClass(p)}" title="${esc(p.name || 'Port ' + p.idx)}${p.up ? ' · ' + p.speed + ' Mbps' : ' · down'}${p.sfp ? ' · SFP' : ''}"><span class="mono" style="font-size:12px">${p.idx}</span><span>${portLabel(p)}</span></div>`).join('')}</div>
+      ${d.poeBudget ? `<div class="note" style="margin-top:14px">PoE <span class="mono" style="color:var(--text)">${d.poeUsed.toFixed(1)} / ${d.poeBudget} W</span></div>` : ''}
+    </section>`).join('')}`;
+  },
+
+  security() {
+    const apps = snap.apps || [], max = Math.max(1, ...apps.map((a) => a.bytes));
+    const tests = (snap.speedTests || []).slice(-14);
+    const tmax = Math.max(1, ...tests.map((t) => Math.max(t.down, t.up)));
+    const thr = snap.speedtestThreshold;
+    const th = snap.threats || {};
+    const sev = { High: ['var(--red-soft)', '#ff7b72'], Medium: ['var(--amber-soft)', 'var(--amber)'], Low: ['var(--blue-soft)', 'var(--blue)'] };
+    return `
+    <div class="head"><div><h1>Traffic &amp; security</h1><p class="sub">Traffic identification, speed tests and threat management</p></div></div>
+    <section class="grid g-two">
+      <div class="card" style="display:flex;flex-direction:column;gap:14px">
+        <h2>Top application categories</h2>
+        ${ok('apps') ? (apps.map((a) => `<div class="app-row"><div>${esc(a.name)}</div><div class="bar"><div style="width:${(a.bytes / max) * 100}%"></div></div><div class="mono r" style="text-align:right">${bytes(a.bytes)}</div></div>`).join('') || '<div class="muted">No traffic recorded yet.</div>') : unavailable('apps')}
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Speed tests</h2><div class="legend"><span><i class="sw" style="width:10px;height:10px;background:var(--accent)"></i>Download</span><span><i class="sw" style="width:10px;height:10px;background:var(--amber)"></i>Upload</span></div></div>
+        ${!ok('speedtests') ? unavailable('speedtests') : !tests.length ? '<div class="unavailable">No speed tests in the last 7 days. Schedule them in UniFi Network under Internet settings.</div>' : `
+        <div class="st">${tests.map((t) => `<div class="st-col" title="${when(t.time)} · ${t.down.toFixed(0)} ↓ / ${t.up.toFixed(0)} ↑ Mbps · ${t.latency} ms">
+          <div class="tiny mono">${t.down.toFixed(0)}</div>
+          <div class="st-bars"><div style="height:${(t.down / tmax) * 140}px;background:${thr && t.down < thr ? 'var(--red)' : 'var(--accent)'}"></div><div style="height:${(t.up / tmax) * 140}px;background:var(--amber)"></div></div>
+          <div class="tiny">${new Date(t.time).toLocaleDateString([], { weekday: 'short' })}</div></div>`).join('')}</div>
+        ${thr ? `<p class="note" style="margin-top:14px">Red: download below ${thr} Mbps.</p>` : ''}`}
+      </div>
+    </section>
+    <section aria-label="Threat summary" class="grid g-tiles">
+      <div class="card tile"><div class="label">Threats detected · 7 d</div><div class="big">${ok('alerts') ? (th.count7d || 0).toLocaleString() : '–'}</div></div>
+      <div class="card tile"><div class="label">IPS mode</div><div style="font-size:20px;font-weight:700;margin-top:8px">${esc(th.mode || '–')}</div></div>
+      <div class="card tile"><div class="label">Top source country</div><div style="font-size:20px;font-weight:700;margin-top:8px">${esc(th.topCountry || '–')}</div></div>
+    </section>
+    <section class="card">
+      <div class="card-head"><h2>IDS / IPS alerts</h2></div>
+      ${!ok('alerts') ? unavailable('alerts') : !snap.alerts.length ? '<div class="muted">No alerts in the last 7 days.</div>' : `<div class="scroll"><table class="t" style="min-width:820px">
+        <thead><tr><th scope="col">Time</th><th scope="col">Severity</th><th scope="col">Signature</th><th scope="col">Source</th><th scope="col">Destination</th><th scope="col" class="r">Action</th></tr></thead>
+        <tbody>${snap.alerts.slice(0, ui.alerts).map((a) => `<tr><td class="mono muted" style="white-space:nowrap">${when(a.time)}</td>
+          <td><span class="chip" style="background:${sev[a.severity][0]};color:${sev[a.severity][1]}">${a.severity}</span></td>
+          <td>${esc(a.signature)}</td><td class="mono">${esc(a.source)}${a.country ? ` <span class="muted">${esc(a.country)}</span>` : ''}</td><td class="mono">${esc(a.dest)}</td>
+          <td class="r" style="color:${/block|drop/i.test(a.action) ? 'var(--green)' : 'var(--muted)'}">${esc(a.action)}</td></tr>`).join('')}</tbody></table></div>
+      ${snap.alerts.length > ui.alerts ? `<div style="padding-top:12px"><button class="btn" id="more-alerts">Show ${Math.min(25, snap.alerts.length - ui.alerts)} more</button> <span class="note">of the latest ${snap.alerts.length}</span></div>` : ''}`}
+    </section>
+    <section class="card">
+      <div class="card-head"><h2>Events</h2></div>
+      ${ok('events') ? eventsList(snap.events) : unavailable('events')}
+    </section>`;
+  },
+};
+
+function eventsList(list) {
+  if (!list || !list.length) return '<div class="muted">No recent events.</div>';
+  const dot = { alert: 'dot-red', warn: 'dot-amber', ok: 'dot-green', info: 'dot-accent' };
+  return `<ul class="events">${list.map((e) => `<li><span class="dot ${dot[e.level] || 'dot-accent'}"></span><div style="flex:1;min-width:0"><div>${esc(e.message)}</div><div class="muted" style="font-size:12px">${esc(e.category)}</div></div><span class="time">${when(e.time)}</span></li>`).join('')}</ul>`;
+}
+
+// ---------- rendering ----------
+function render() {
+  if (!snap) return;
+  const active = document.activeElement, id = active && active.id, caret = active && active.selectionStart;
+  const sx = window.scrollX, sy = window.scrollY;
+  $('#view').innerHTML = (views[ui.view] || views.overview)();
+  if (id && document.getElementById(id)) {
+    const el = document.getElementById(id);
+    el.focus();
+    if (caret != null && el.setSelectionRange) el.setSelectionRange(caret, caret);
+  }
+  window.scrollTo(sx, sy);
+  document.querySelectorAll('.nav a').forEach((a) => { if (a.dataset.view === ui.view) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  status();
+}
+
+function status() {
+  if (!snap) return;
+  const age = Math.round((Date.now() - new Date(snap.updatedAt)) / 1000);
+  const errs = Object.entries(snap.sources || {}).filter(([k, v]) => v !== 'ok' && ['overview', 'clients', 'devices'].includes(k));
+  $('#status-dot').className = 'dot ' + (!live ? 'dot-red' : errs.length ? 'dot-amber' : 'dot-green');
+  $('#status-text').textContent = !live ? 'Reconnecting' : errs.length ? 'Partly connected' : 'API connected';
+  $('#status-mode').textContent = { 'api-key': 'Integration API key', user: 'Read-only user', 'api-key+user': 'API key + read-only user' }[snap.mode] || '';
+  $('#status-age').textContent = age < 5 ? 'Updated just now' : `Updated ${age} s ago`;
+  $('#brand-sub').textContent = `${model(snap.gateway.model) || snap.gateway.name || 'UniFi OS'} · ${snap.site}`;
+  document.title = `${rateStr(snap.wan.rxBps)} ↓ · UniFi dashboard`;
+}
+
+// ---------- events ----------
+function route() {
+  const v = (location.hash.match(/^#\/(\w+)/) || [])[1];
+  ui.view = views[v] ? v : 'overview';
+  render();
+  $('#view').focus({ preventScroll: true });
+  window.scrollTo(0, 0);
+}
+window.addEventListener('hashchange', route);
+
+$('#view').addEventListener('input', (e) => {
+  if (e.target.id === 'q') { ui.q = e.target.value; render(); }
+});
+$('#view').addEventListener('click', (e) => {
+  const net = e.target.closest('[data-net]');
+  if (net) { ui.net = net.dataset.net; render(); return; }
+  const s = e.target.closest('[data-sort]');
+  if (s) { const k = s.dataset.sort; ui.dir = ui.sort === k ? -ui.dir : (k === 'name' || k === 'ip' || k === 'network' ? 1 : -1); ui.sort = k; render(); return; }
+  if (e.target.id === 'csv') exportCSV();
+  if (e.target.id === 'more-alerts') { ui.alerts += 25; render(); }
+});
+
+function exportCSV() {
+  const rows = [['name', 'mac', 'ip', 'network', 'vlan', 'wired', 'connected_via', 'signal_dbm', 'bytes', 'uptime_s']]
+    .concat(snap.clients.map((c) => [c.name, c.mac, c.ip, c.network, c.vlan, c.wired, c.via, c.signal || '', c.bytes, c.uptime]));
+  const csv = rows.map((r) => r.map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([csv], { type: 'text/csv' })), download: 'clients.csv' });
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+// ---------- data ----------
+let live = false;
+function connect() {
+  const es = new EventSource('api/stream');
+  es.onmessage = (m) => { live = true; snap = JSON.parse(m.data); render(); };
+  es.onerror = () => { live = false; status(); };
+}
+setInterval(status, 1000);
+route();
+connect();

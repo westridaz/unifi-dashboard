@@ -1,0 +1,18 @@
+services:
+  unifi-dashboard:
+    image: ghcr.io/westridaz/unifi-dashboard:latest
+    # build: .            # or build it yourself from this repo
+    container_name: unifi-dashboard
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "8082:8080"     # 8080/8081 are taken by aa on kms
+    volumes:
+      - data:/data        # keeps 24 h of WAN throughput across restarts
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+
+volumes:
+  data:

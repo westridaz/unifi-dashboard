@@ -1,0 +1,152 @@
+package collector
+
+import "time"
+
+// Snapshot is everything the UI shows. It is rebuilt on every poll and sent
+// to browsers as JSON.
+type Snapshot struct {
+	UpdatedAt time.Time         `json:"updatedAt"`
+	Mode      string            `json:"mode"`
+	Site      string            `json:"site"`
+	Sources   map[string]string `json:"sources"` // section → "ok" or an error
+	Threshold float64           `json:"speedtestThreshold"`
+
+	WAN     WAN     `json:"wan"`
+	Gateway Gateway `json:"gateway"`
+	Counts  Counts  `json:"counts"`
+
+	History    []Point     `json:"history"` // WAN throughput, bits/s
+	Clients    []Client    `json:"clients"`
+	Networks   []Network   `json:"networks"`
+	Devices    []Device    `json:"devices"`
+	Events     []Event     `json:"events"`
+	Alerts     []Alert     `json:"alerts"`
+	Threats    Threats     `json:"threats"`
+	Apps       []App       `json:"apps"`
+	SpeedTests []SpeedTest `json:"speedTests"`
+}
+
+type WAN struct {
+	Status   string  `json:"status"` // ok | down | unknown
+	IP       string  `json:"ip"`
+	IPv6     bool    `json:"ipv6"`
+	ISP      string  `json:"isp"`
+	Uptime   int64   `json:"uptime"` // seconds
+	RxBps    float64 `json:"rxBps"`  // download, bits/s
+	TxBps    float64 `json:"txBps"`  // upload, bits/s
+	PeakRx   float64 `json:"peakRx"` // today
+	PeakTx   float64 `json:"peakTx"`
+	Latency  float64 `json:"latency"` // ms, -1 when unknown
+	Drops    float64 `json:"drops"`
+	HasRates bool    `json:"hasRates"`
+}
+
+type Gateway struct {
+	Name    string  `json:"name"`
+	Model   string  `json:"model"`
+	Version string  `json:"version"`
+	CPU     float64 `json:"cpu"` // % or -1
+	Mem     float64 `json:"mem"`
+	Temp    float64 `json:"temp"` // °C or -1
+	Uptime  int64   `json:"uptime"`
+}
+
+type Counts struct {
+	Clients       int `json:"clients"`
+	Wifi          int `json:"wifi"`
+	Wired         int `json:"wired"`
+	Known         int `json:"known"`
+	Devices       int `json:"devices"`
+	DevicesOnline int `json:"devicesOnline"`
+	Updates       int `json:"updates"`
+}
+
+type Point struct {
+	T  int64   `json:"t"` // unix seconds
+	Rx float64 `json:"rx"`
+	Tx float64 `json:"tx"`
+}
+
+type Client struct {
+	Name     string  `json:"name"`
+	MAC      string  `json:"mac"`
+	IP       string  `json:"ip"`
+	Network  string  `json:"network"`
+	VLAN     int     `json:"vlan"`
+	Wired    bool    `json:"wired"`
+	Via      string  `json:"via"`
+	Signal   int     `json:"signal"` // dBm, 0 when wired/unknown
+	RxBps    float64 `json:"rxBps"`  // from the client's point of view: download
+	TxBps    float64 `json:"txBps"`
+	Bytes24h float64 `json:"bytes"` // total traffic this session
+	Uptime   int64   `json:"uptime"`
+}
+
+type Network struct {
+	Name    string `json:"name"`
+	VLAN    int    `json:"vlan"`
+	Clients int    `json:"clients"`
+}
+
+type Device struct {
+	ID        string  `json:"id"`
+	Name      string  `json:"name"`
+	Model     string  `json:"model"`
+	Type      string  `json:"type"` // gateway | switch | ap | other
+	MAC       string  `json:"mac"`
+	IP        string  `json:"ip"`
+	Version   string  `json:"version"`
+	Online    bool    `json:"online"`
+	Upgrade   string  `json:"upgrade"` // target firmware when one is available
+	Uptime    int64   `json:"uptime"`
+	CPU       float64 `json:"cpu"`
+	Mem       float64 `json:"mem"`
+	Clients   int     `json:"clients"`
+	Ports     []Port  `json:"ports,omitempty"`
+	PoEUsed   float64 `json:"poeUsed"`
+	PoEBudget float64 `json:"poeBudget"`
+}
+
+type Port struct {
+	Idx   int     `json:"idx"`
+	Name  string  `json:"name"`
+	Up    bool    `json:"up"`
+	Speed int     `json:"speed"` // Mbps
+	PoE   float64 `json:"poe"`   // W being delivered
+	SFP   bool    `json:"sfp"`
+}
+
+type Event struct {
+	Time     int64  `json:"time"` // unix ms
+	Message  string `json:"message"`
+	Category string `json:"category"`
+	Level    string `json:"level"` // info | warn | alert | ok
+}
+
+type Alert struct {
+	Time      int64  `json:"time"`
+	Severity  string `json:"severity"` // High | Medium | Low
+	Signature string `json:"signature"`
+	Source    string `json:"source"`
+	Country   string `json:"country"`
+	Dest      string `json:"dest"`
+	Action    string `json:"action"`
+}
+
+type Threats struct {
+	Count7d    int    `json:"count7d"`
+	TopCountry string `json:"topCountry"`
+	Mode       string `json:"mode"`
+}
+
+type App struct {
+	Name  string  `json:"name"`
+	Bytes float64 `json:"bytes"`
+}
+
+type SpeedTest struct {
+	Time    int64   `json:"time"` // unix ms
+	Down    float64 `json:"down"` // Mbps
+	Up      float64 `json:"up"`
+	Latency float64 `json:"latency"`
+}

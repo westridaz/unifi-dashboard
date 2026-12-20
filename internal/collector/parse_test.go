@@ -1,0 +1,35 @@
+package collector
+
+import (
+	"testing"
+	"time"
+)
+
+func TestNum(t *testing.T) {
+	m := map[string]any{"a": "17.5", "b": 3.0, "c": true, "d": "x"}
+	if num(m, "a") != 17.5 || num(m, "b") != 3 || num(m, "c") != 1 || num(m, "d") != 0 || num(m, "missing", "b") != 3 {
+		t.Fatal("num parsed wrong")
+	}
+}
+
+func TestLinkSpeed(t *testing.T) {
+	for in, want := range map[int]string{100: "100 Mbps", 1000: "1 GbE", 2500: "2.5 GbE", 10000: "10 GbE"} {
+		if got := linkSpeed(in); got != want {
+			t.Errorf("linkSpeed(%d) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestRecordTrimsAndPeaks(t *testing.T) {
+	c := &Collector{}
+	now := time.Now()
+	c.record(now.Add(-25*time.Hour), 1, 1)
+	c.record(now, 5, 2)
+	c.record(now.Add(time.Second), 3, 4)
+	if len(c.history) != 2 {
+		t.Fatalf("history not trimmed: %d points", len(c.history))
+	}
+	if c.peakRx != 5 || c.peakTx != 4 {
+		t.Fatalf("peaks %v/%v", c.peakRx, c.peakTx)
+	}
+}

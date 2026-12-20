@@ -1,0 +1,112 @@
+// Package config reads the dashboard's settings from environment variables.
+package config
+
+import (
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type Config struct {
+	Host      string // https://192.168.1.1
+	Site      string // legacy site name, usually "default"
+	APIKey    string // Integration API key (Network → Settings → Control Plane → Integrations)
+	User      string // local read-only user (optional, unlocks DPI, events, IPS, speed tests, ports)
+	Password  string
+	VerifyTLS bool
+
+	Listen       string
+	PollInterval time.Duration // fast data: WAN, clients, devices
+	SlowInterval time.Duration // slow data: DPI, events, IPS, speed tests
+	DataDir      string        // throughput history is kept here
+
+	SpeedtestThreshold float64 // Mbps; lower downloads are flagged
+
+	DashUser string // optional basic auth in front of the dashboard
+	DashPass string
+}
+
+func Load() (Config, error) {
+	c := Config{
+		Host:               strings.TrimRight(env("UNIFI_HOST", ""), "/"),
+		Site:               env("UNIFI_SITE", "default"),
+		APIKey:             env("UNIFI_API_KEY", ""),
+		User:               env("UNIFI_USER", ""),
+		Password:           env("UNIFI_PASS", ""),
+		VerifyTLS:          envBool("UNIFI_VERIFY_TLS", false),
+		Listen:             env("LISTEN", ":8080"),
+		PollInterval:       envDur("POLL_INTERVAL", 10*time.Second),
+		SlowInterval:       envDur("SLOW_INTERVAL", 60*time.Second),
+		DataDir:            env("DATA_DIR", "/data"),
+		SpeedtestThreshold: envFloat("SPEEDTEST_THRESHOLD_MBPS", 0),
+		DashUser:           env("DASH_USER", ""),
+		DashPass:           env("DASH_PASS", ""),
+	}
+	if c.Host == "" {
+		return c, fmt.Errorf("UNIFI_HOST is required, e.g. https://192.168.1.1")
+	}
+	if !strings.HasPrefix(c.Host, "http") {
+		c.Host = "https://" + c.Host
+	}
+	if c.APIKey == "" && c.User == "" {
+		return c, fmt.Errorf("set UNIFI_API_KEY, or UNIFI_USER and UNIFI_PASS (or both)")
+	}
+	if c.User != "" && c.Password == "" {
+		return c, fmt.Errorf("UNIFI_PASS is required when UNIFI_USER is set")
+	}
+	if c.PollInterval < 2*time.Second {
+		c.PollInterval = 2 * time.Second
+	}
+	return c, nil
+}
+
+// Mode says which data sources are in use.
+func (c Config) Mode() string {
+	switch {
+	case c.User != "" && c.APIKey != "":
+		return "api-key+user"
+	case c.User != "":
+		return "user"
+	default:
+		return "api-key"
+	}
+}
+
+func env(k, def string) string {
+	if v, ok := os.LookupEnv(k); ok && strings.TrimSpace(v) != "" {
+		return strings.TrimSpace(v)
+	}
+	return def
+}
+
+func envBool(k string, def bool) bool {
+	v, err := strconv.ParseBool(env(k, strconv.FormatBool(def)))
+	if err != nil {
+		return def
+	}
+	return v
+}
+
+func envDur(k string, def time.Duration) time.Duration {
+	v := env(k, "")
+	if v == "" {
+		return def
+	}
+	if d, err := time.ParseDuration(v); err == nil {
+		return d
+	}
+	if n, err := strconv.Atoi(v); err == nil {
+		return time.Duration(n) * time.Second
+	}
+	return def
+}
+
+func envFloat(k string, def float64) float64 {
+	v, err := strconv.ParseFloat(env(k, ""), 64)
+	if err != nil {
+		return def
+	}
+	return v
+}
