@@ -245,6 +245,17 @@ const views = {
   },
 };
 
+// Connection problems with the console, shown above every screen.
+function problems() {
+  const errs = Object.entries(snap.sources).filter(([k, v]) => v !== 'ok' && ['overview', 'clients', 'devices', 'user'].includes(k));
+  if (!errs.length) return '';
+  const names = { overview: 'Gateway & WAN', clients: 'Clients', devices: 'Devices', user: 'Read-only user' };
+  return `<div role="alert" class="card" style="border-color:var(--amber);background:var(--amber-soft)">
+    <h2 style="color:var(--amber)">Can't read everything from the console</h2>
+    <ul style="margin:10px 0 0;padding-left:18px">${errs.map(([k, v]) => `<li><b>${names[k]}:</b> <span class="mono" style="font-size:12px">${esc(v)}</span></li>`).join('')}</ul>
+  </div>`;
+}
+
 function eventsList(list) {
   if (!list || !list.length) return '<div class="muted">No recent events.</div>';
   const dot = { alert: 'dot-red', warn: 'dot-amber', ok: 'dot-green', info: 'dot-accent' };
@@ -256,7 +267,14 @@ function render() {
   if (!snap) return;
   const active = document.activeElement, id = active && active.id, caret = active && active.selectionStart;
   const sx = window.scrollX, sy = window.scrollY;
-  $('#view').innerHTML = (views[ui.view] || views.overview)();
+  let html;
+  try {
+    html = problems() + (views[ui.view] || views.overview)();
+  } catch (err) {
+    console.error(err);
+    html = `<div class="head"><h1>Something went wrong</h1></div><div class="unavailable">This screen couldn't be drawn: ${esc(err.message)}. The raw data is at <a href="api/snapshot">api/snapshot</a>.</div>`;
+  }
+  $('#view').innerHTML = html;
   if (id && document.getElementById(id)) {
     const el = document.getElementById(id);
     el.focus();
@@ -270,9 +288,10 @@ function render() {
 function status() {
   if (!snap) return;
   const age = Math.round((Date.now() - new Date(snap.updatedAt)) / 1000);
-  const errs = Object.entries(snap.sources || {}).filter(([k, v]) => v !== 'ok' && ['overview', 'clients', 'devices'].includes(k));
-  $('#status-dot').className = 'dot ' + (!live ? 'dot-red' : errs.length ? 'dot-amber' : 'dot-green');
-  $('#status-text').textContent = !live ? 'Reconnecting' : errs.length ? 'Partly connected' : 'API connected';
+  const core = ['overview', 'clients', 'devices'].map((k) => (snap.sources || {})[k]);
+  const down = core.filter((v) => v && v !== 'ok').length;
+  $('#status-dot').className = 'dot ' + (!live || down === 3 ? 'dot-red' : down || (snap.sources || {}).user ? 'dot-amber' : 'dot-green');
+  $('#status-text').textContent = !live ? 'Reconnecting' : down === 3 ? 'Console unreachable' : down ? 'Partly connected' : 'API connected';
   $('#status-mode').textContent = { 'api-key': 'Integration API key', user: 'Read-only user', 'api-key+user': 'API key + read-only user' }[snap.mode] || '';
   $('#status-age').textContent = age < 5 ? 'Updated just now' : `Updated ${age} s ago`;
   $('#brand-sub').textContent = `${model(snap.gateway.model) || snap.gateway.name || 'UniFi OS'} · ${snap.site}`;
@@ -314,7 +333,15 @@ function exportCSV() {
 let live = false;
 function connect() {
   const es = new EventSource('api/stream');
-  es.onmessage = (m) => { live = true; snap = JSON.parse(m.data); render(); };
+  es.onmessage = (m) => {
+    live = true;
+    snap = JSON.parse(m.data);
+    // Go sends null for an empty list; the views expect arrays.
+    for (const k of ['history', 'clients', 'networks', 'devices', 'events', 'alerts', 'apps', 'speedTests']) snap[k] = snap[k] || [];
+    snap.sources = snap.sources || {};
+    snap.threats = snap.threats || {};
+    render();
+  };
   es.onerror = () => { live = false; status(); };
 }
 setInterval(status, 1000);

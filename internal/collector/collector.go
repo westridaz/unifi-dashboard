@@ -117,11 +117,26 @@ func (col *Collector) poll(ctx context.Context) {
 		Sources:   map[string]string{},
 		Threshold: col.cfg.SpeedtestThreshold,
 		WAN:       WAN{Status: "unknown", Latency: -1},
-		Gateway:   Gateway{CPU: -1, Mem: -1, Temp: -1},
+		History:   []Point{}, Clients: []Client{}, Networks: []Network{}, Devices: []Device{},
+		Events: []Event{}, Alerts: []Alert{}, Apps: []App{}, SpeedTests: []SpeedTest{},
+		Gateway: Gateway{CPU: -1, Mem: -1, Temp: -1},
 	}
 
 	if col.c.HasUser() {
 		col.pollLegacy(ctx, &s)
+		// The user login failed: fall back to the API key for the basics.
+		if s.Sources["overview"] != "ok" && s.Sources["clients"] != "ok" && col.c.HasKey() {
+			userErr := s.Sources["overview"]
+			fb := s
+			fb.Sources = map[string]string{}
+			fb.WAN, fb.Gateway, fb.Counts = WAN{Status: "unknown", Latency: -1}, Gateway{CPU: -1, Mem: -1, Temp: -1}, Counts{}
+			fb.Clients, fb.Devices, fb.Networks = []Client{}, []Device{}, []Network{}
+			col.pollIntegration(ctx, &fb)
+			if fb.Sources["overview"] == "ok" {
+				s = fb
+				s.Sources["user"] = "read-only user failed, using the API key: " + userErr
+			}
+		}
 		if time.Since(col.lastSlow) >= col.cfg.SlowInterval {
 			col.pollSlow(ctx)
 			col.lastSlow = time.Now()
@@ -133,7 +148,19 @@ func (col *Collector) poll(ctx context.Context) {
 		}
 	}
 
-	s.Events, s.Alerts, s.Threats, s.Apps, s.SpeedTests = col.slow.events, col.slow.alerts, col.slow.threats, col.slow.apps, col.slow.tests
+	s.Threats = col.slow.threats
+	if col.slow.events != nil {
+		s.Events = col.slow.events
+	}
+	if col.slow.alerts != nil {
+		s.Alerts = col.slow.alerts
+	}
+	if col.slow.apps != nil {
+		s.Apps = col.slow.apps
+	}
+	if col.slow.tests != nil {
+		s.SpeedTests = col.slow.tests
+	}
 	for k, v := range col.slow.sources {
 		s.Sources[k] = v
 	}
@@ -142,7 +169,9 @@ func (col *Collector) poll(ctx context.Context) {
 		col.record(s.UpdatedAt, s.WAN.RxBps, s.WAN.TxBps)
 	}
 	s.WAN.PeakRx, s.WAN.PeakTx = col.peakRx, col.peakTx
-	s.History = col.history
+	if col.history != nil {
+		s.History = col.history
+	}
 
 	b, _ := json.Marshal(s)
 	col.mu.Lock()
