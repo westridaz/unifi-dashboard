@@ -13,10 +13,9 @@ import (
 	"github.com/westridaz/unifi-dashboard/internal/collector"
 	"github.com/westridaz/unifi-dashboard/internal/config"
 	"github.com/westridaz/unifi-dashboard/internal/server"
+	"github.com/westridaz/unifi-dashboard/internal/version"
 	"github.com/westridaz/unifi-dashboard/web"
 )
-
-var version = "dev"
 
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
@@ -28,12 +27,19 @@ func main() {
 	if err != nil {
 		log.Fatalf("config: %v", err)
 	}
-	log.Printf("unifi-dashboard %s · console %s · site %s · mode %s · poll %s", version, cfg.Host, cfg.Site, cfg.Mode(), cfg.PollInterval)
+	log.Printf("unifi-dashboard %s · console %s · site %s · mode %s · poll %s", version.Version, cfg.Host, cfg.Site, cfg.Mode(), cfg.PollInterval)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	var checker *version.Checker
+	if cfg.UpdateCheck {
+		checker = version.NewChecker(cfg.UpdateRepo)
+		go checker.Run(ctx)
+	}
+
 	col := collector.New(cfg)
+	col.SetVersion(checker.Info)
 	done := make(chan struct{})
 	go func() { col.Run(ctx); close(done) }()
 

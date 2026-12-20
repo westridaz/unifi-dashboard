@@ -34,19 +34,35 @@ Traffic categories need **Traffic Identification** turned on. Alerts need **Intr
 
 ## Run it
 
-The repo is private, so `curl` on a raw.githubusercontent.com link returns a "404: Not Found" page, which Docker then rejects with `non-string key at top level: 404`. Clone instead:
-
 ```bash
-git clone https://github.com/westridaz/unifi-dashboard.git ~/docker/unifi-dashboard
-cd ~/docker/unifi-dashboard
-cp .env.example .env && chmod 600 .env   # fill in UNIFI_HOST and the key and/or user
-docker login ghcr.io -u <github-user>     # token with read:packages; the image is private too
+mkdir -p ~/docker/unifi-dashboard && cd ~/docker/unifi-dashboard
+curl -fsSLO https://raw.githubusercontent.com/westridaz/unifi-dashboard/main/docker-compose.yml
+curl -fsSL https://raw.githubusercontent.com/westridaz/unifi-dashboard/main/.env.example -o .env
+chmod 600 .env && nano .env    # UNIFI_HOST and the key and/or user
 docker compose up -d
 ```
 
-Then open `http://<host>:8082`. To build locally instead of pulling, replace the `image:` line with `build: .` and run `docker compose up -d --build`.
+Then open `http://<host>:8082`. The image is multi-arch (amd64 and arm64), so a Raspberry Pi works too.
 
-The image is multi-arch (amd64 and arm64), so a Raspberry Pi works too.
+### Updating
+
+```bash
+docker compose pull && docker compose up -d
+```
+
+`latest` follows the newest release. The sidebar shows the version that runs and links to a newer release when there is one. To stay on one version, set the image to e.g. `ghcr.io/westridaz/unifi-dashboard:0.1.0` (or `:0.1` for its fixes only).
+
+The image must be public for anonymous pulls: on GitHub, open the package → **Package settings** → **Change visibility** → Public. Until then, `docker login ghcr.io` with a token that has `read:packages`.
+
+### Releasing (maintainer)
+
+Push a tag; GitHub Actions tests, builds the multi-arch image (`:0.1.0`, `:0.1`, `:latest`) and creates the GitHub release with notes:
+
+```bash
+git tag v0.1.1 && git push origin v0.1.1
+```
+
+Every push to `main` also builds `:main` for trying out changes before a release.
 
 ### Behind Nginx Proxy Manager
 
@@ -69,8 +85,14 @@ All settings are environment variables, see [`.env.example`](.env.example).
 | `DASH_USER` / `DASH_PASS` | | Optional basic auth |
 | `LISTEN` | `:8080` | Inside the container |
 | `DATA_DIR` | `/data` | Where 24 h of throughput history is kept |
+| `UPDATE_CHECK` | `true` | Show in the sidebar when a newer release exists (asks GitHub every 6 h) |
+| `DEBUG` | `false` | Enables `/api/debug/probe` |
 
 `GET /healthz` returns `ok`, and `GET /api/snapshot` returns everything the UI shows as JSON, in case you want to feed it to something else.
+
+### When a section says "Not available"
+
+UniFi moves endpoints between Network versions. Set `DEBUG=true`, restart, and open `/api/debug/probe`: it lists which console endpoints answer, with status codes and field names only (no values). That output is what's needed to support a new firmware. Set it back to `false` afterwards.
 
 ## Develop without a console
 
@@ -83,9 +105,11 @@ UNIFI_HOST=http://127.0.0.1:9443 UNIFI_USER=demo UNIFI_PASS=demo DATA_DIR=./data
 # API-key mode: use UNIFI_API_KEY=demo instead of the user
 ```
 
+`internal/collector/testdata/udmse` holds anonymised answers from a real UDM SE on UniFi OS 6 / Network 9+ (LTE backup only in the uptime stats, threats in the system log, traffic via `v2/traffic`). `go test ./...` runs the collector against them, so changes can't silently break that firmware.
+
 Layout: `internal/unifi` (HTTP client for both APIs), `internal/collector` (polling, mapping to one snapshot, history), `internal/server` (API, SSE, basic auth), `web/static` (the UI, plain HTML/CSS/JS, built into the binary).
 
-Pushes to `main` run vet and tests, then build `ghcr.io/westridaz/unifi-dashboard:latest`. Tags `vX.Y.Z` also get a version tag.
+Pushes to `main` run vet and tests, then build `:main`. Tags `vX.Y.Z` build the release images (see Releasing).
 
 ## Notes
 

@@ -6,7 +6,7 @@ RUN go mod download
 COPY . .
 ARG TARGETOS TARGETARCH VERSION=dev
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
-    go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/unifi-dashboard ./cmd/unifi-dashboard \
+    go build -trimpath -ldflags="-s -w -X github.com/westridaz/unifi-dashboard/internal/version.Version=${VERSION}" -o /out/unifi-dashboard ./cmd/unifi-dashboard \
  && mkdir -p /out/data
 
 FROM gcr.io/distroless/static-debian12:nonroot

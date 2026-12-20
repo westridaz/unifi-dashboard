@@ -1,0 +1,9 @@
+{"meta":{"rc":"ok"},"data":[
+ {"subsystem":"wan","status":"ok","wan_ip":"198.51.100.20","isp_name":"Fiber ISP","rx_bytes-r":1250000,"tx_bytes-r":250000,
+  "gw_system-stats":{"cpu":"29","mem":"64.6","uptime":"1935953"},"gw_name":"ROUTER","gw_version":"6.0.19.36569",
+  "uptime_stats":{
+   "WAN":{"availability":100,"latency_average":5,"time_period":86400,"uptime":461572,"monitors":[{"availability":100,"id":"ppp0-3","latency_average":5,"target":"ping.ui.com","type":"icmp"}]},
+   "WAN_LTE_FAILOVER":{"availability":100,"latency_average":116,"time_period":86400,"uptime":1934683,"monitors":[{"availability":100,"id":"gre1-1","latency_average":116,"target":"ping.ui.com","type":"icmp"}]}}},
+ {"subsystem":"www","status":"ok","latency":4,"drops":3},
+ {"subsystem":"wlan","num_user":2},{"subsystem":"lan","num_user":2},{"subsystem":"vpn"}
+]}

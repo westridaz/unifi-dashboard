@@ -17,6 +17,7 @@ import (
 
 	"github.com/westridaz/unifi-dashboard/internal/config"
 	"github.com/westridaz/unifi-dashboard/internal/unifi"
+	"github.com/westridaz/unifi-dashboard/internal/version"
 )
 
 const historyWindow = 24 * time.Hour
@@ -29,16 +30,17 @@ type Collector struct {
 	snap Snapshot
 	subs map[chan []byte]struct{}
 
-	history    []Point
-	peakDay    int
-	peakRx     float64
-	peakTx     float64
-	siteID     string // Integration API site id
-	lastSlow   time.Time
-	slow       slowData
-	gwMAC      string
-	uplinkTest *SpeedTest // last speed test the gateway reports, when no history is available
-	filled     bool       // tried loading history from the console
+	history     []Point
+	peakDay     int
+	peakRx      float64
+	peakTx      float64
+	siteID      string // Integration API site id
+	lastSlow    time.Time
+	slow        slowData
+	gwMAC       string
+	versionInfo func() version.Info
+	uplinkTest  *SpeedTest // last speed test the gateway reports, when no history is available
+	filled      bool       // tried loading history from the console
 }
 
 type slowData struct {
@@ -59,6 +61,9 @@ func New(cfg config.Config) *Collector {
 		slow: slowData{sources: map[string]string{}},
 	}
 }
+
+// SetVersion gives the collector a source for the running and latest version.
+func (col *Collector) SetVersion(f func() version.Info) { col.versionInfo = f }
 
 // Snapshot returns the latest snapshot as JSON.
 func (col *Collector) JSON() []byte {
@@ -118,6 +123,7 @@ func (col *Collector) poll(ctx context.Context) {
 		Site:      col.cfg.Site,
 		Sources:   map[string]string{},
 		Threshold: col.cfg.SpeedtestThreshold,
+		Version:   version.Info{Current: version.Version},
 		WAN:       WAN{Status: "unknown", Latency: -1},
 		History:   []Point{}, Clients: []Client{}, Networks: []Network{}, Devices: []Device{},
 		Events: []Event{}, Alerts: []Alert{}, Apps: []App{}, SpeedTests: []SpeedTest{},
@@ -176,6 +182,9 @@ func (col *Collector) poll(ctx context.Context) {
 		s.Sources[k] = v
 	}
 
+	if col.versionInfo != nil {
+		s.Version = col.versionInfo()
+	}
 	if s.WAN.HasRates {
 		col.record(s.UpdatedAt, s.WAN.RxBps, s.WAN.TxBps)
 	}

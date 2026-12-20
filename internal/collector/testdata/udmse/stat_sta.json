@@ -1,0 +1,6 @@
+{"meta":{"rc":"ok"},"data":[
+ {"name":"iPhone","mac":"02:aa:00:00:00:01","ip":"10.100.0.20","network_id":"n100","is_wired":false,"ap_mac":"02:00:00:00:00:04","radio":"na","radio_proto":"ax","signal":-58,"uptime":3600,"tx_bytes-r":125000,"rx_bytes-r":12500,"tx_bytes":175000000,"rx_bytes":17500000},
+ {"hostname":"guest-phone","mac":"02:aa:00:00:00:02","ip":"10.100.0.21","vlan":100,"is_wired":false,"ap_mac":"02:00:00:00:00:04","radio":"ng","signal":-79,"uptime":60,"tx_bytes":1000,"rx_bytes":1000},
+ {"name":"kms","mac":"02:aa:00:00:00:03","ip":"10.0.10.30","network_id":"n10","is_wired":true,"sw_mac":"02:00:00:00:00:03","sw_port":1,"wired_rate_mbps":1000,"uptime":86400,"tx_bytes":5000000000,"rx_bytes":500000000},
+ {"name":"Philips-hue","mac":"02:aa:00:00:00:04","ip":"10.101.0.5","network_id":"n101","is_wired":true,"sw_mac":"02:00:00:00:00:03","sw_port":1,"uptime":86400,"tx_bytes":2000,"rx_bytes":2000}
+]}

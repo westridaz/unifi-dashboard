@@ -1,0 +1,9 @@
+{"data":[
+ {"id":"1","key":"THREAT_DETECTED_V3","category":"SECURITY","subcategory":"SECURITY_INTRUSION_PREVENTION","event":"THREAT_DETECTED","type":"THREAT_DETECTION_AND_PREVENTION","severity":"HIGH","status":"NEW","timestamp":1797780000000,
+  "title_raw":"Threat Detected","message_raw":"A network intrusion attempt from {SRC_IP} to {DST_IP} has been detected.",
+  "parameters":{"SRC_IP":{"id":"203.0.113.9","name":"203.0.113.9","not_actionable":true},"DST_IP":{"id":"10.0.10.30","name":"10.0.10.30","not_actionable":true},"DEVICE":{"id":"g1","name":"ROUTER","model":"UDMPROSE"}}},
+ {"id":"2","key":"TRAFFIC_BLOCKED_KNOWN_SOURCE_CLIENT_AND_DESTINATION_DEVICE","category":"SECURITY","severity":"LOW","timestamp":1797779000000,
+  "title_raw":"Traffic Blocked","message_raw":"{CLIENT} was blocked from accessing {DEVICE} by the {POLICY} Firewall Policy.",
+  "parameters":{"CLIENT":{"id":"02:aa:00:00:00:04","name":"Philips-hue"},"DEVICE":{"id":"g1","name":"ROUTER"},"POLICY":{"id":"p1","name":"Block Untrusted to GW"}}},
+ {"id":"3","key":"CLIENT_ROAMED_2","category":"CLIENT_DEVICES","severity":"LOW","timestamp":1797778000000,"message_raw":"{CLIENT} roamed.","parameters":{"CLIENT":{"name":"iPhone"}}}
+]}

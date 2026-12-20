@@ -341,6 +341,11 @@ function status() {
   $('#status-text').textContent = !live ? 'Reconnecting' : down === 3 ? 'Console unreachable' : down ? 'Partly connected' : 'API connected';
   $('#status-mode').textContent = { 'api-key': 'Integration API key', user: 'Read-only user', 'api-key+user': 'API key + read-only user' }[snap.mode] || '';
   $('#status-age').textContent = age < 5 ? 'Updated just now' : `Updated ${age} s ago`;
+  const v = snap.version || {};
+  const cur = /^main-/.test(v.current || '') ? 'main · ' + v.current.slice(5, 12) : v.current || '';
+  $('#status-version').innerHTML = v.updateAvailable
+    ? `${esc(cur)} · <a href="${esc(v.url)}" target="_blank" rel="noopener">${esc(v.latest)} available</a>`
+    : esc(cur);
   $('#brand-sub').textContent = `${model(snap.gateway.model) || snap.gateway.name || 'UniFi OS'} · ${snap.site}`;
   document.title = `${rateStr(snap.wan.rxBps)} ↓ · UniFi dashboard`;
 }

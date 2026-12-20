@@ -59,6 +59,10 @@ func New(cfg config.Config, col *collector.Collector, static fs.FS) http.Handler
 
 	// Which console endpoints work on this firmware: status and field names only.
 	mux.HandleFunc("GET /api/debug/probe", func(w http.ResponseWriter, r *http.Request) {
+		if !cfg.Debug {
+			http.Error(w, "set DEBUG=true to use the probe", http.StatusNotFound)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
 		json.NewEncoder(w).Encode(col.Probe(r.Context()))

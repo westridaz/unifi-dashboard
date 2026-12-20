@@ -1,0 +1,6 @@
+{"client_usage_by_app":[],"total_usage_by_app":[
+ {"application":94,"category":1,"bytes_received":900000000000,"bytes_transmitted":888000000000,"client_count":2,"total_bytes":1788000000000},
+ {"application":5,"category":4,"bytes_received":11000000000,"bytes_transmitted":700000000,"client_count":5,"total_bytes":11700000000},
+ {"application":7,"category":4,"bytes_received":1000000000,"bytes_transmitted":0,"client_count":1,"total_bytes":1000000000},
+ {"application":0,"category":255,"bytes_received":300000000000,"bytes_transmitted":35000000000,"client_count":30,"total_bytes":335000000000}
+]}

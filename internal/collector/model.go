@@ -10,6 +10,7 @@ type Snapshot struct {
 	Site      string            `json:"site"`
 	Sources   map[string]string `json:"sources"` // section → "ok" or an error
 	Threshold float64           `json:"speedtestThreshold"`
+	Version   any               `json:"version"`
 
 	WAN     WAN     `json:"wan"`
 	Gateway Gateway `json:"gateway"`

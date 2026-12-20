@@ -26,6 +26,10 @@ type Config struct {
 
 	DashUser string // optional basic auth in front of the dashboard
 	DashPass string
+
+	Debug       bool   // exposes /api/debug/probe
+	UpdateCheck bool   // ask GitHub for newer releases
+	UpdateRepo  string // owner/name on GitHub
 }
 
 func Load() (Config, error) {
@@ -43,6 +47,9 @@ func Load() (Config, error) {
 		SpeedtestThreshold: envFloat("SPEEDTEST_THRESHOLD_MBPS", 0),
 		DashUser:           env("DASH_USER", ""),
 		DashPass:           env("DASH_PASS", ""),
+		Debug:              envBool("DEBUG", false),
+		UpdateCheck:        envBool("UPDATE_CHECK", true),
+		UpdateRepo:         env("UPDATE_REPO", "westridaz/unifi-dashboard"),
 	}
 	if c.Host == "" {
 		return c, fmt.Errorf("UNIFI_HOST is required, e.g. https://192.168.1.1")
