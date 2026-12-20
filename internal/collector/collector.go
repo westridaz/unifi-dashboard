@@ -301,7 +301,8 @@ func (col *Collector) pollLegacy(ctx context.Context, s *Snapshot) {
 			dev.Ports = append(dev.Ports, port)
 		}
 		dev.PoEBudget = num(d, "total_max_power")
-		if dev.Type == "lte" || (dev.Type == "other" && hasPrefixKey(d, "lte_")) {
+		// The U-LTE family reports type "uap" on some versions: go by model too.
+		if dev.Type == "lte" || deviceType(dev.Model) == "lte" || hasPrefixKey(d, "lte_") {
 			dev.Type = "lte"
 			lteDev = d
 		}

@@ -252,7 +252,7 @@ function linksTile(w) {
     const state = !l.up ? ['Down', 'var(--red-soft)', '#ff7b72'] : l.active ? ['Active', 'var(--green-soft)', '#56d364'] : ['Standby', 'var(--blue-soft)', 'var(--blue)'];
     return `<div style="display:flex;align-items:center;gap:8px;justify-content:space-between">
       <div style="display:flex;align-items:center;gap:8px;min-width:0"><span class="dot ${l.up ? (l.active ? 'dot-green' : 'dot-accent') : 'dot-red'}"></span>
-      <div style="min-width:0"><div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(l.isp || l.name)}</div><div class="tiny">${esc(l.name)}${l.kind === 'lte' ? ' · mobile' : ''}${l.latency > 0 ? ' · ' + Math.round(l.latency) + ' ms' : ''}</div></div></div>
+      <div style="min-width:0"><div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(l.isp || l.name)}</div><div class="tiny">${l.isp ? esc(l.name) + (l.kind === 'lte' ? ' · mobile' : '') : l.kind === 'lte' ? 'Mobile backup' : 'Wired'}${l.latency > 0 ? ' · ' + Math.round(l.latency) + ' ms' : ''}</div></div></div>
       <span class="chip" style="background:${state[1]};color:${state[2]}">${state[0]}</span></div>`;
   };
   return `<div class="card tile" style="grid-column:span 2"><div class="label">Internet</div><div style="display:flex;flex-direction:column;gap:10px;margin-top:10px">${w.links.map(row).join('')}</div>

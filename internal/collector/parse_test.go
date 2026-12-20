@@ -81,3 +81,14 @@ func TestFailoverOnlyInUptimeStats(t *testing.T) {
 		t.Fatalf("links %+v", links)
 	}
 }
+
+func TestLTEModel(t *testing.T) {
+	for _, m := range []string{"ULTEPEU", "ULTEPUS", "ULTE", "U5GMAX"} {
+		if deviceType(m) != "lte" {
+			t.Errorf("%s should be lte", m)
+		}
+	}
+	if deviceType("U7LT") == "lte" || deviceType("uap") == "lte" {
+		t.Error("U7LT/uap should not be lte")
+	}
+}
