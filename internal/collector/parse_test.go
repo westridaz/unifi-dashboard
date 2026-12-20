@@ -46,3 +46,17 @@ func TestIsGatewayModel(t *testing.T) {
 		}
 	}
 }
+
+func TestSystemLogMessage(t *testing.T) {
+	d := map[string]any{
+		"key":         "TRAFFIC_BLOCKED_KNOWN_SOURCE_CLIENT",
+		"message_raw": "Blocked traffic from {CLIENT} to {DESTINATION}",
+		"parameters":  map[string]any{"CLIENT": map[string]any{"id": "x", "name": "Ring-woonkamer"}, "DESTINATION": map[string]any{"ip": "1.2.3.4"}},
+	}
+	if got := systemLogMessage(d, "TRAFFIC_BLOCKED_KNOWN_SOURCE_CLIENT"); got != "Blocked traffic from Ring-woonkamer to 1.2.3.4" {
+		t.Fatalf("got %q", got)
+	}
+	if got := systemLogMessage(map[string]any{}, "TRAFFIC_BLOCKED_KNOWN_SOURCE_CLIENT"); got != "Traffic blocked known source client" {
+		t.Fatalf("got %q", got)
+	}
+}

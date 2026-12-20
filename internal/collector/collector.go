@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"log"
+	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -78,7 +80,7 @@ func (col *Collector) Subscribe() (chan []byte, func()) {
 
 func (col *Collector) Run(ctx context.Context) {
 	col.loadHistory()
-	if len(col.history) == 0 && col.c.HasUser() {
+	if col.c.HasUser() && (len(col.history) == 0 || time.Unix(col.history[0].T, 0).After(time.Now().Add(-time.Hour))) {
 		col.prefillHistory(ctx)
 	}
 	today := time.Now().YearDay()
@@ -535,12 +537,34 @@ func (col *Collector) events(ctx context.Context, now time.Time) ([]Event, error
 		return nil, err
 	}
 	out := make([]Event, 0, len(page.Data))
+	if len(page.Data) > 0 {
+		logSampleOnce.Do(func() {
+			keys := make([]string, 0, len(page.Data[0]))
+			for k, v := range page.Data[0] {
+				if m, ok := v.(map[string]any); ok {
+					sub := make([]string, 0, len(m))
+					for sk := range m {
+						sub = append(sub, sk)
+					}
+					sort.Strings(sub)
+					k += "{" + strings.Join(sub, ",") + "}"
+				}
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			log.Printf("system log: entries have fields %s", strings.Join(keys, ", "))
+		})
+	}
 	for _, d := range page.Data {
 		key := str(d, "key", "type")
+		cat := str(d, "category")
+		if cat != "" {
+			cat = humanize(cat)
+		}
 		out = append(out, Event{
 			Time:     int64(num(d, "timestamp", "time")),
-			Message:  firstOr(str(d, "message", "msg", "title"), key),
-			Category: firstOr(str(d, "category"), eventCategory(key)),
+			Message:  systemLogMessage(d, key),
+			Category: firstOr(cat, eventCategory(key)),
 			Level:    levelFromSeverity(str(d, "severity"), key),
 		})
 	}
@@ -559,14 +583,22 @@ func (col *Collector) prefillHistory(ctx context.Context) {
 		log.Printf("history prefill skipped: %v", err)
 		return
 	}
-	for _, d := range data {
-		col.history = append(col.history, Point{
-			T:  int64(num(d, "time")) / 1000,
-			Rx: num(d, "wan-rx_bytes") * 8 / 300,
-			Tx: num(d, "wan-tx_bytes") * 8 / 300,
-		})
+	// Keep what was recorded live; add the console's 5-minute points before it.
+	first := int64(math.MaxInt64)
+	if len(col.history) > 0 {
+		first = col.history[0].T
 	}
-	sort.Slice(col.history, func(i, j int) bool { return col.history[i].T < col.history[j].T })
+	var older []Point
+	for _, d := range data {
+		t := int64(num(d, "time")) / 1000
+		if t >= first || !has(d, "wan-rx_bytes") {
+			continue
+		}
+		older = append(older, Point{T: t, Rx: num(d, "wan-rx_bytes") * 8 / 300, Tx: num(d, "wan-tx_bytes") * 8 / 300})
+	}
+	sort.Slice(older, func(i, j int) bool { return older[i].T < older[j].T })
+	col.history = append(older, col.history...)
+	log.Printf("history: loaded %d five-minute points from the console", len(older))
 }
 
 // ---------- Integration API (API key only) ----------
@@ -757,6 +789,52 @@ func sortDevices(ds []Device) {
 		}
 		return ds[i].Name < ds[j].Name
 	})
+}
+
+// systemLogMessage builds a readable line from a system-log entry. Newer
+// Network versions send a template ("Blocked {CLIENT} …") plus parameters;
+// older ones a plain message. Failing both, the key is made readable.
+func systemLogMessage(d map[string]any, key string) string {
+	params := obj(d, "parameters")
+	fill := func(tpl string) string {
+		if tpl == "" {
+			return ""
+		}
+		return placeholder.ReplaceAllStringFunc(tpl, func(m string) string {
+			name := strings.Trim(m, "{}")
+			switch v := params[name].(type) {
+			case map[string]any:
+				if s := str(v, "name", "hostname", "display_name", "ip", "value", "id"); s != "" {
+					return s
+				}
+			case string:
+				return v
+			case float64:
+				return strconv.FormatFloat(v, 'f', -1, 64)
+			}
+			return strings.ToLower(humanize(name))
+		})
+	}
+	for _, k := range []string{"message_raw", "message", "msg", "title_raw", "title"} {
+		if t := fill(str(d, k)); t != "" && t != key {
+			return t
+		}
+	}
+	return humanize(key)
+}
+
+var logSampleOnce sync.Once
+
+var placeholder = regexp.MustCompile(`\{[A-Za-z0-9_]+\}`)
+
+// humanize turns "TRAFFIC_BLOCKED_KNOWN_SOURCE" into "Traffic blocked known source".
+func humanize(k string) string {
+	k = strings.TrimPrefix(k, "EVT_")
+	k = strings.ToLower(strings.ReplaceAll(k, "_", " "))
+	if k == "" {
+		return k
+	}
+	return strings.ToUpper(k[:1]) + k[1:]
 }
 
 // isGatewayModel recognises consoles and gateways by model name, for when
