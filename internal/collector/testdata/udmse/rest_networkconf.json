@@ -1,7 +1,47 @@
-{"meta":{"rc":"ok"},"data":[
- {"_id":"n1","name":"Default","purpose":"corporate"},
- {"_id":"n10","name":"ESXi MGMT","purpose":"corporate","vlan_enabled":true,"vlan":10},
- {"_id":"n100","name":"Trusted","purpose":"corporate","vlan_enabled":true,"vlan":100},
- {"_id":"n101","name":"Untrusted","purpose":"corporate","vlan_enabled":true,"vlan":101},
- {"_id":"w1","name":"Internet 1","purpose":"wan"}
-]}
+{
+ "meta": {
+  "rc": "ok"
+ },
+ "data": [
+  {
+   "_id": "n1",
+   "name": "Default",
+   "purpose": "corporate"
+  },
+  {
+   "_id": "n10",
+   "name": "ESXi MGMT",
+   "purpose": "corporate",
+   "vlan_enabled": true,
+   "vlan": 10
+  },
+  {
+   "_id": "n100",
+   "name": "Trusted",
+   "purpose": "corporate",
+   "vlan_enabled": true,
+   "vlan": 100,
+   "ip_subnet": "10.100.0.1/24"
+  },
+  {
+   "_id": "n101",
+   "name": "Untrusted",
+   "purpose": "corporate",
+   "vlan_enabled": true,
+   "vlan": 101
+  },
+  {
+   "_id": "w1",
+   "name": "Internet 1",
+   "purpose": "wan"
+  },
+  {
+   "_id": "n200",
+   "name": "Cameras",
+   "purpose": "corporate",
+   "vlan_enabled": true,
+   "vlan": 200,
+   "ip_subnet": "10.200.0.1/24"
+  }
+ ]
+}

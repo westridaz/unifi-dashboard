@@ -6,7 +6,8 @@ A self-hosted dashboard for a UniFi OS console (built against a Dream Machine SE
 |---|---|
 | **Overview** | WAN and LTE backup status, live download/upload with today's peaks, latency, clients online, throughput chart (1 h to 30 d, values on hover, LTE periods marked), top clients, recent events, gateway CPU/memory/temperature, device count and updates |
 | **Clients** | Every connected client with IP, MAC, network/VLAN, the AP or switch port it's on, Wi-Fi band and signal, live traffic and uptime. Filter per network, search, sort, export CSV |
-| **Devices** | A card per adopted device (firmware, update available, uptime, clients, CPU/memory) and a port map for each switch (link speed, PoE draw, PoE budget) |
+| **Devices** | A card per adopted device (firmware, update available, uptime, clients, CPU/memory). Click one for its detail page: an access point's radios (channel, width, utilisation, clients, satisfaction), Wi-Fi networks and clients; a switch's ports (link speed, traffic in/out, PoE, errors, what is plugged in, uplink) |
+| **Networks** | Every network/VLAN with its subnet, clients (Wi-Fi/wired), live traffic and traffic this session; click one for its clients |
 | **Traffic & security** | Top traffic categories, speed-test history (with a threshold), IDS/IPS alerts with source country, IPS mode, events |
 
 The page updates itself after each poll (server-sent events), so there is no refresh button. The backend polls the console once and caches the result, so ten open tabs cost the console nothing extra.

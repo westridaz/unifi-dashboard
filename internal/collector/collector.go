@@ -274,6 +274,7 @@ func (col *Collector) pollLegacy(ctx context.Context, s *Snapshot) {
 	}
 
 	byMAC := map[string]string{}
+	var uplinks []uplinkRef
 	for _, d := range devices {
 		dev := Device{
 			ID:      str(d, "_id"),
@@ -296,8 +297,12 @@ func (col *Collector) pollLegacy(ctx context.Context, s *Snapshot) {
 		for _, p := range list(d, "port_table") {
 			port := Port{
 				Idx: int(num(p, "port_idx")), Name: str(p, "name"),
-				Up: boolean(p, "up"), Speed: int(num(p, "speed")),
-				SFP: str(p, "media") == "SFP+" || str(p, "media") == "SFP" || boolean(p, "sfp_found"),
+				Up: boolean(p, "up"), Speed: int(num(p, "speed")), Duplex: boolean(p, "full_duplex"),
+				SFP:    str(p, "media") == "SFP+" || str(p, "media") == "SFP" || boolean(p, "sfp_found"),
+				Uplink: boolean(p, "is_uplink"),
+				RxBps:  num(p, "rx_bytes-r") * 8, TxBps: num(p, "tx_bytes-r") * 8,
+				Errors:  num(p, "rx_errors") + num(p, "tx_errors"),
+				Dropped: num(p, "rx_dropped") + num(p, "tx_dropped"),
 			}
 			if boolean(p, "poe_enable") || str(p, "poe_mode") == "auto" {
 				port.PoE = num(p, "poe_power")
@@ -306,6 +311,10 @@ func (col *Collector) pollLegacy(ctx context.Context, s *Snapshot) {
 			dev.Ports = append(dev.Ports, port)
 		}
 		dev.PoEBudget = num(d, "total_max_power")
+		dev.Radios, dev.SSIDs = radios(d)
+		if up := obj(d, "uplink"); str(up, "uplink_mac") != "" {
+			uplinks = append(uplinks, uplinkRef{dev: str(d, "_id"), name: dev.Name, mac: dev.MAC, to: str(up, "uplink_mac"), port: int(num(up, "uplink_remote_port"))})
+		}
 		// The U-LTE family reports type "uap" on some versions, so go by model.
 		// Other devices can carry lte_* fields too; they only count when no
 		// device is an LTE model.
@@ -364,13 +373,48 @@ func (col *Collector) pollLegacy(ctx context.Context, s *Snapshot) {
 		if !boolean(n, "vlan_enabled") && vlan == 0 {
 			vlan = 1
 		}
-		netByID[str(n, "_id")] = Network{Name: str(n, "name"), VLAN: vlan}
+		netByID[str(n, "_id")] = Network{Name: str(n, "name"), VLAN: vlan, Purpose: str(n, "purpose"), Subnet: str(n, "ip_subnet")}
 		if _, ok := netByVLAN[vlan]; !ok {
 			netByVLAN[vlan] = str(n, "name")
 		}
 	}
 
 	counts := map[string]*Network{}
+	for _, n := range netByID { // every network shows, also without clients
+		if counts[n.Name] == nil {
+			nn := n
+			counts[n.Name] = &nn
+		}
+	}
+	devIdx := map[string]int{}
+	for i, d := range s.Devices {
+		devIdx[d.MAC] = i
+	}
+	addPeer := func(swMAC string, port int, peer PortPeer) {
+		i, ok := devIdx[swMAC]
+		if !ok || port <= 0 {
+			return
+		}
+		for j := range s.Devices[i].Ports {
+			if s.Devices[i].Ports[j].Idx == port {
+				s.Devices[i].Ports[j].Peers = append(s.Devices[i].Ports[j].Peers, peer)
+			}
+		}
+	}
+	for _, u := range uplinks {
+		addPeer(u.to, u.port, PortPeer{Name: u.name, MAC: u.mac, Kind: "device", ID: u.dev})
+		if i, ok := devIdx[u.to]; ok {
+			for k := range s.Devices {
+				if s.Devices[k].ID == u.dev {
+					s.Devices[k].UplinkID = s.Devices[i].ID
+					s.Devices[k].Uplink = s.Devices[i].Name
+					if u.port > 0 {
+						s.Devices[k].Uplink += " · port " + itoa(u.port)
+					}
+				}
+			}
+		}
+	}
 	for _, c := range clients {
 		wired := boolean(c, "is_wired")
 		cl := Client{
@@ -402,10 +446,19 @@ func (col *Collector) pollLegacy(ctx context.Context, s *Snapshot) {
 				port = "port " + itoa(int(p))
 			}
 			cl.Via = join(firstOr(byMAC[str(c, "sw_mac")], "Wired"), port, speed)
+			cl.Port = int(num(c, "sw_port"))
+			if i, ok := devIdx[str(c, "sw_mac")]; ok {
+				cl.DeviceID = s.Devices[i].ID
+			}
+			addPeer(str(c, "sw_mac"), cl.Port, PortPeer{Name: cl.Name, MAC: cl.MAC, Kind: "client"})
 			s.Counts.Wired++
 		} else {
 			cl.Signal = int(num(c, "signal", "rssi"))
 			cl.Via = join(firstOr(byMAC[str(c, "ap_mac")], str(c, "essid")), band(str(c, "radio")), wifiGen(str(c, "radio_proto")))
+			cl.Band = band(str(c, "radio"))
+			if i, ok := devIdx[str(c, "ap_mac")]; ok {
+				cl.DeviceID = s.Devices[i].ID
+			}
 			s.Counts.Wifi++
 		}
 		s.Clients = append(s.Clients, cl)
@@ -413,7 +466,16 @@ func (col *Collector) pollLegacy(ctx context.Context, s *Snapshot) {
 		if counts[key] == nil {
 			counts[key] = &Network{Name: cl.Network, VLAN: cl.VLAN}
 		}
-		counts[key].Clients++
+		n := counts[key]
+		n.Clients++
+		if wired {
+			n.Wired++
+		} else {
+			n.Wifi++
+		}
+		n.RxBps += cl.RxBps
+		n.TxBps += cl.TxBps
+		n.Bytes += cl.Bytes24h
 	}
 	s.Counts.Clients = len(s.Clients)
 	if s.Counts.Known < s.Counts.Clients {
@@ -423,7 +485,69 @@ func (col *Collector) pollLegacy(ctx context.Context, s *Snapshot) {
 	for _, n := range counts {
 		s.Networks = append(s.Networks, *n)
 	}
-	sort.Slice(s.Networks, func(i, j int) bool { return s.Networks[i].VLAN < s.Networks[j].VLAN })
+	sort.Slice(s.Networks, func(i, j int) bool {
+		if s.Networks[i].VLAN != s.Networks[j].VLAN {
+			return s.Networks[i].VLAN < s.Networks[j].VLAN
+		}
+		return s.Networks[i].Name < s.Networks[j].Name
+	})
+}
+
+type uplinkRef struct {
+	dev, name, mac, to string
+	port               int
+}
+
+// radios reads an access point's bands and SSIDs.
+func radios(d map[string]any) ([]Radio, []SSID) {
+	width := map[string]string{}
+	for _, r := range list(d, "radio_table") {
+		if w := str(r, "ht"); w != "" {
+			width[str(r, "radio")] = w
+		}
+	}
+	var rs []Radio
+	for _, r := range list(d, "radio_table_stats") {
+		code := str(r, "radio")
+		rad := Radio{
+			Band: band(code), Channel: int(num(r, "channel")), Width: width[code],
+			Utilisation: num(r, "cu_total"), TxPower: num(r, "tx_power"),
+			Clients: int(num(r, "num_sta", "user-num_sta")), Satisfaction: -1,
+		}
+		if rad.Band == "" {
+			rad.Band = code
+		}
+		if has(r, "satisfaction") && num(r, "satisfaction") >= 0 {
+			rad.Satisfaction = num(r, "satisfaction")
+		}
+		rs = append(rs, rad)
+	}
+	sort.Slice(rs, func(i, j int) bool { return rs[i].Band < rs[j].Band })
+	agg := map[string]*SSID{}
+	var order []string
+	for _, v := range list(d, "vap_table") {
+		name := str(v, "essid")
+		if name == "" {
+			continue
+		}
+		key := name + "|" + band(str(v, "radio"))
+		if agg[key] == nil {
+			agg[key] = &SSID{Name: name, Band: band(str(v, "radio"))}
+			order = append(order, key)
+		}
+		agg[key].Clients += int(num(v, "num_sta"))
+	}
+	var ss []SSID
+	for _, k := range order {
+		ss = append(ss, *agg[k])
+	}
+	sort.SliceStable(ss, func(i, j int) bool {
+		if ss[i].Name != ss[j].Name {
+			return ss[i].Name < ss[j].Name
+		}
+		return ss[i].Band < ss[j].Band
+	})
+	return rs, ss
 }
 
 func (col *Collector) pollSlow(ctx context.Context) {

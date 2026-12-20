@@ -105,6 +105,9 @@ type Client struct {
 	VLAN     int     `json:"vlan"`
 	Wired    bool    `json:"wired"`
 	Via      string  `json:"via"`
+	DeviceID string  `json:"deviceId,omitempty"` // the AP or switch it is on
+	Port     int     `json:"port,omitempty"`
+	Band     string  `json:"band,omitempty"`
 	Signal   int     `json:"signal"` // dBm, 0 when wired/unknown
 	RxBps    float64 `json:"rxBps"`  // from the client's point of view: download
 	TxBps    float64 `json:"txBps"`
@@ -113,9 +116,16 @@ type Client struct {
 }
 
 type Network struct {
-	Name    string `json:"name"`
-	VLAN    int    `json:"vlan"`
-	Clients int    `json:"clients"`
+	Name    string  `json:"name"`
+	VLAN    int     `json:"vlan"`
+	Purpose string  `json:"purpose"` // corporate, guest, …
+	Subnet  string  `json:"subnet"`
+	Clients int     `json:"clients"`
+	Wifi    int     `json:"wifi"`
+	Wired   int     `json:"wired"`
+	RxBps   float64 `json:"rxBps"` // clients' download right now
+	TxBps   float64 `json:"txBps"`
+	Bytes   float64 `json:"bytes"` // clients' traffic this session
 }
 
 type Device struct {
@@ -133,17 +143,52 @@ type Device struct {
 	Mem       float64 `json:"mem"`
 	Clients   int     `json:"clients"`
 	Ports     []Port  `json:"ports,omitempty"`
+	Radios    []Radio `json:"radios,omitempty"`
+	SSIDs     []SSID  `json:"ssids,omitempty"`
+	Uplink    string  `json:"uplink,omitempty"` // "Core switch · port 3"
+	UplinkID  string  `json:"uplinkId,omitempty"`
 	PoEUsed   float64 `json:"poeUsed"`
 	PoEBudget float64 `json:"poeBudget"`
 }
 
 type Port struct {
-	Idx   int     `json:"idx"`
-	Name  string  `json:"name"`
-	Up    bool    `json:"up"`
-	Speed int     `json:"speed"` // Mbps
-	PoE   float64 `json:"poe"`   // W being delivered
-	SFP   bool    `json:"sfp"`
+	Idx     int        `json:"idx"`
+	Name    string     `json:"name"`
+	Up      bool       `json:"up"`
+	Speed   int        `json:"speed"` // Mbps
+	Duplex  bool       `json:"fullDuplex"`
+	PoE     float64    `json:"poe"` // W being delivered
+	SFP     bool       `json:"sfp"`
+	Uplink  bool       `json:"uplink"`
+	RxBps   float64    `json:"rxBps"` // into the switch
+	TxBps   float64    `json:"txBps"` // out of the switch
+	Errors  float64    `json:"errors"`
+	Dropped float64    `json:"dropped"`
+	Peers   []PortPeer `json:"peers,omitempty"` // what is plugged in
+}
+
+type PortPeer struct {
+	Name string `json:"name"`
+	MAC  string `json:"mac"`
+	Kind string `json:"kind"` // client | device
+	ID   string `json:"id,omitempty"`
+}
+
+// Radio is one band of an access point.
+type Radio struct {
+	Band         string  `json:"band"` // 2.4 GHz, 5 GHz, 6 GHz
+	Channel      int     `json:"channel"`
+	Width        string  `json:"width"` // MHz
+	Utilisation  float64 `json:"utilisation"`
+	TxPower      float64 `json:"txPower"` // dBm
+	Clients      int     `json:"clients"`
+	Satisfaction float64 `json:"satisfaction"` // %, -1 unknown
+}
+
+type SSID struct {
+	Name    string `json:"name"`
+	Band    string `json:"band"`
+	Clients int    `json:"clients"`
 }
 
 type Event struct {

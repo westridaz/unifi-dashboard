@@ -99,11 +99,33 @@ func health() []M {
 	}
 }
 
+func apRadios(chNg, chNa int, cuNg, cuNa float64, staNg, staNa int, upPort int) M {
+	return M{
+		"radio_table":       []M{{"radio": "ng", "ht": "20"}, {"radio": "na", "ht": "80"}},
+		"radio_table_stats": []M{{"radio": "ng", "channel": chNg, "cu_total": cuNg, "tx_power": 17, "num_sta": staNg, "satisfaction": 92}, {"radio": "na", "channel": chNa, "cu_total": cuNa, "tx_power": 22, "num_sta": staNa, "satisfaction": 97}},
+		"vap_table":         []M{{"essid": "Home", "radio": "na", "num_sta": staNa - 1}, {"essid": "Home", "radio": "ng", "num_sta": 1}, {"essid": "IoT", "radio": "ng", "num_sta": staNg - 1}, {"essid": "Guest", "radio": "na", "num_sta": 1}},
+		"uplink":            M{"uplink_mac": "aa:00:00:00:00:02", "uplink_remote_port": upPort},
+	}
+}
+
+func merge(a, b M) M {
+	for k, v := range b {
+		a[k] = v
+	}
+	return a
+}
+
 func devices() []M {
 	ports := []M{}
 	for i := 1; i <= 24; i++ {
 		up := i%5 != 0 && i < 22
-		p := M{"port_idx": i, "name": "Port " + itoa(i), "up": up, "speed": 1000}
+		p := M{"port_idx": i, "name": "Port " + itoa(i), "up": up, "speed": 1000, "full_duplex": true, "rx_bytes-r": float64(i*37000) * rand.Float64(), "tx_bytes-r": float64(i*91000) * rand.Float64()}
+		if i == 5 {
+			p["rx_errors"] = 14
+		}
+		if i == 24 {
+			p["up"], p["speed"], p["is_uplink"], p["media"] = true, 10000, true, "SFP+"
+		}
 		if i == 3 {
 			p["speed"] = 2500
 		}
@@ -117,7 +139,7 @@ func devices() []M {
 			p["poe_enable"] = true
 			p["poe_power"] = "6.4"
 		}
-		if !up {
+		if !up && i != 24 {
 			p["speed"] = 0
 		}
 		ports = append(ports, p)
@@ -133,19 +155,20 @@ func devices() []M {
 			"lte_band": "B20", "lte_signal": 4, "lte_rssi": -67, "lte_rsrp": -93, "lte_rsrq": -11, "lte_sinr": 14, "lte_ip": "10.64.12.9"},
 		{"_id": "d2", "name": "Core switch", "model": "USW-Pro-24-PoE", "type": "usw", "mac": "aa:00:00:00:00:02", "ip": "10.0.1.2", "version": "7.1.26", "state": 1, "uptime": 3542400,
 			"system-stats": M{"cpu": "9", "mem": "38"}, "num_sta": 16, "port_table": ports, "total_max_power": 400},
-		{"_id": "d3", "name": "U6 Pro Living", "model": "U6-Pro", "type": "uap", "mac": "aa:00:00:00:00:03", "ip": "10.0.1.11", "version": "6.7.31", "state": 1, "uptime": 21600,
-			"system-stats": M{"cpu": "22", "mem": "47"}, "num_sta": 14, "upgradable": true, "upgrade_to_firmware": "6.7.35"},
-		{"_id": "d4", "name": "U6 Pro Office", "model": "U6-Pro", "type": "uap", "mac": "aa:00:00:00:00:04", "ip": "10.0.1.12", "version": "6.7.31", "state": 1, "uptime": 1555200,
-			"system-stats": M{"cpu": "14", "mem": "44"}, "num_sta": 9},
-		{"_id": "d5", "name": "U6 Lite Hallway", "model": "U6-Lite", "type": "uap", "mac": "aa:00:00:00:00:05", "ip": "10.0.1.13", "version": "6.7.31", "state": 1, "uptime": 1555200,
-			"system-stats": M{"cpu": "11", "mem": "52"}, "num_sta": 8},
+		merge(M{"_id": "d3", "name": "U6 Pro Living", "model": "U6-Pro", "type": "uap", "mac": "aa:00:00:00:00:03", "ip": "10.0.1.11", "version": "6.7.31", "state": 1, "uptime": 21600,
+			"system-stats": M{"cpu": "22", "mem": "47"}, "num_sta": 14, "upgradable": true, "upgrade_to_firmware": "6.7.35"}, apRadios(1, 36, 58, 21, 5, 9, 6)),
+		merge(M{"_id": "d4", "name": "U6 Pro Office", "model": "U6-Pro", "type": "uap", "mac": "aa:00:00:00:00:04", "ip": "10.0.1.12", "version": "6.7.31", "state": 1, "uptime": 1555200,
+			"system-stats": M{"cpu": "14", "mem": "44"}, "num_sta": 9}, apRadios(6, 100, 34, 9, 3, 6, 7)),
+		merge(M{"_id": "d5", "name": "U6 Lite Hallway", "model": "U6-Lite", "type": "uap", "mac": "aa:00:00:00:00:05", "ip": "10.0.1.13", "version": "6.7.31", "state": 1, "uptime": 1555200,
+			"system-stats": M{"cpu": "11", "mem": "52"}, "num_sta": 8}, apRadios(11, 149, 47, 15, 4, 4, 8)),
 	}
 }
 
 func networks() []M {
 	return []M{
-		{"_id": "n1", "name": "LAN", "purpose": "corporate"},
-		{"_id": "n10", "name": "Servers", "purpose": "corporate", "vlan_enabled": true, "vlan": 10},
+		{"_id": "n1", "name": "LAN", "purpose": "corporate", "ip_subnet": "10.0.1.1/24"},
+		{"_id": "n60", "name": "Cameras", "purpose": "corporate", "vlan_enabled": true, "vlan": 60, "ip_subnet": "10.0.60.1/24"},
+		{"_id": "n10", "name": "Servers", "purpose": "corporate", "vlan_enabled": true, "vlan": 10, "ip_subnet": "10.0.10.1/24"},
 		{"_id": "n30", "name": "IoT", "purpose": "corporate", "vlan_enabled": true, "vlan": 30},
 		{"_id": "n40", "name": "Storage", "purpose": "corporate", "vlan_enabled": true, "vlan": 40},
 		{"_id": "n50", "name": "Guest", "purpose": "guest", "vlan_enabled": true, "vlan": 50},

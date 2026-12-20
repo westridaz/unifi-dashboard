@@ -1,16 +1,199 @@
-{"meta":{"rc":"ok"},"data":[
- {"_id":"g1","name":"ROUTER","model":"UDMPROSE","type":"udm","mac":"02:00:00:00:00:01","ip":"10.0.1.1","version":"4.4.6","state":1,"uptime":1935953,
-  "system-stats":{"cpu":"29","mem":"64.6"},"temperatures":[{"name":"CPU","value":46}],
-  "wan1":{"up":true,"ip":"198.51.100.20","ifname":"ppp0","name":"wan","is_uplink":true,"latency":5,"availability":100,"ipv6":["2001:db8::20"]},
-  "uplink":{"name":"wan","comment":"WAN","up":true,"xput_down":1686.2,"xput_up":1012.5,"speedtest_lastrun":1797760000,"speedtest_ping":4},
-  "port_table":[{"port_idx":1,"up":true,"speed":1000}]},
- {"_id":"l1","name":"LTE","model":"ULTEPEU","type":"uap","mac":"02:00:00:00:00:02","ip":"10.0.1.20","version":"1.1.4","state":1,"uptime":1555200,
-  "system-stats":{"cpu":"5","mem":"47"},
-  "lte_connected":false,"lte_networkoperator":"Mobile Co","lte_mode":"LTE","lte_band":"eutran-3","lte_ip":"10.175.66.99",
-  "lte_rssi":-57,"lte_rsrp":-92,"lte_rsrq":-10},
- {"_id":"s1","name":"SWITCH 1 (MK)","model":"USL24PB","type":"usw","mac":"02:00:00:00:00:03","ip":"10.0.1.2","version":"7.1.26","state":1,"uptime":1000,
-  "system-stats":{"cpu":"15","mem":"39"},"lte_connected":false,"total_max_power":95,
-  "port_table":[{"port_idx":1,"up":true,"speed":1000,"poe_enable":true,"poe_power":"4.2"},{"port_idx":2,"up":false,"speed":0}]},
- {"_id":"a1","name":"AP 1 (MK)","model":"U7LT","type":"uap","mac":"02:00:00:00:00:04","ip":"10.0.1.11","version":"6.7.31","state":1,"uptime":1000,
-  "system-stats":{"cpu":"8","mem":"49"},"num_sta":2,"upgradable":true,"upgrade_to_firmware":"6.7.35"}
-]}
+{
+ "meta": {
+  "rc": "ok"
+ },
+ "data": [
+  {
+   "_id": "g1",
+   "name": "ROUTER",
+   "model": "UDMPROSE",
+   "type": "udm",
+   "mac": "02:00:00:00:00:01",
+   "ip": "10.0.1.1",
+   "version": "4.4.6",
+   "state": 1,
+   "uptime": 1935953,
+   "system-stats": {
+    "cpu": "29",
+    "mem": "64.6"
+   },
+   "temperatures": [
+    {
+     "name": "CPU",
+     "value": 46
+    }
+   ],
+   "wan1": {
+    "up": true,
+    "ip": "198.51.100.20",
+    "ifname": "ppp0",
+    "name": "wan",
+    "is_uplink": true,
+    "latency": 5,
+    "availability": 100,
+    "ipv6": [
+     "2001:db8::20"
+    ]
+   },
+   "uplink": {
+    "name": "wan",
+    "comment": "WAN",
+    "up": true,
+    "xput_down": 1686.2,
+    "xput_up": 1012.5,
+    "speedtest_lastrun": 1797760000,
+    "speedtest_ping": 4
+   },
+   "port_table": [
+    {
+     "port_idx": 1,
+     "up": true,
+     "speed": 1000
+    }
+   ]
+  },
+  {
+   "_id": "l1",
+   "name": "LTE",
+   "model": "ULTEPEU",
+   "type": "uap",
+   "mac": "02:00:00:00:00:02",
+   "ip": "10.0.1.20",
+   "version": "1.1.4",
+   "state": 1,
+   "uptime": 1555200,
+   "system-stats": {
+    "cpu": "5",
+    "mem": "47"
+   },
+   "lte_connected": false,
+   "lte_networkoperator": "Mobile Co",
+   "lte_mode": "LTE",
+   "lte_band": "eutran-3",
+   "lte_ip": "10.175.66.99",
+   "lte_rssi": -57,
+   "lte_rsrp": -92,
+   "lte_rsrq": -10
+  },
+  {
+   "_id": "s1",
+   "name": "SWITCH 1 (MK)",
+   "model": "USL24PB",
+   "type": "usw",
+   "mac": "02:00:00:00:00:03",
+   "ip": "10.0.1.2",
+   "version": "7.1.26",
+   "state": 1,
+   "uptime": 1000,
+   "system-stats": {
+    "cpu": "15",
+    "mem": "39"
+   },
+   "lte_connected": false,
+   "total_max_power": 95,
+   "port_table": [
+    {
+     "port_idx": 1,
+     "up": true,
+     "speed": 1000,
+     "full_duplex": true,
+     "poe_enable": true,
+     "poe_power": "4.2",
+     "rx_bytes-r": 125000,
+     "tx_bytes-r": 250000,
+     "rx_errors": 3,
+     "tx_errors": 0
+    },
+    {
+     "port_idx": 2,
+     "up": true,
+     "speed": 1000,
+     "full_duplex": true,
+     "poe_enable": true,
+     "poe_power": "6.1"
+    },
+    {
+     "port_idx": 24,
+     "up": true,
+     "speed": 10000,
+     "is_uplink": true,
+     "media": "SFP+"
+    }
+   ],
+   "uplink": {
+    "uplink_mac": "02:00:00:00:00:01",
+    "uplink_remote_port": 1
+   }
+  },
+  {
+   "_id": "a1",
+   "name": "AP 1 (MK)",
+   "model": "U7LT",
+   "type": "uap",
+   "mac": "02:00:00:00:00:04",
+   "ip": "10.0.1.11",
+   "version": "6.7.31",
+   "state": 1,
+   "uptime": 1000,
+   "system-stats": {
+    "cpu": "8",
+    "mem": "49"
+   },
+   "num_sta": 2,
+   "upgradable": true,
+   "upgrade_to_firmware": "6.7.35",
+   "radio_table": [
+    {
+     "radio": "ng",
+     "ht": "20"
+    },
+    {
+     "radio": "na",
+     "ht": "80"
+    }
+   ],
+   "radio_table_stats": [
+    {
+     "name": "wifi0",
+     "radio": "ng",
+     "channel": 6,
+     "cu_total": 41,
+     "tx_power": 17,
+     "num_sta": 1,
+     "satisfaction": 88
+    },
+    {
+     "name": "wifi1",
+     "radio": "na",
+     "channel": 44,
+     "cu_total": 12,
+     "tx_power": 20,
+     "num_sta": 1,
+     "satisfaction": -1
+    }
+   ],
+   "vap_table": [
+    {
+     "essid": "Home",
+     "radio": "na",
+     "num_sta": 1
+    },
+    {
+     "essid": "Home",
+     "radio": "ng",
+     "num_sta": 0
+    },
+    {
+     "essid": "IoT",
+     "radio": "ng",
+     "num_sta": 1
+    }
+   ],
+   "uplink": {
+    "uplink_mac": "02:00:00:00:00:03",
+    "uplink_remote_port": 2,
+    "type": "wire"
+   }
+  }
+ ]
+}

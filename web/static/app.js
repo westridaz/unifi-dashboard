@@ -287,13 +287,13 @@ const views = {
   devices() {
     if (!ok('devices')) return `<div class="head"><h1>Devices</h1></div>${unavailable('devices')}`;
     const c = snap.counts;
-    const card = (d) => `<article class="card dev">
+    const card = (d) => `<a class="card dev dev-link" href="#/devices/${encodeURIComponent(d.id)}" aria-label="${esc(d.name)}: details">
       <div class="dev-head"><div><div style="display:flex;align-items:center;gap:8px"><span class="dot ${d.online ? (d.upgrade ? 'dot-amber' : 'dot-green') : 'dot-red'}"></span><h3>${esc(d.name)}</h3></div><div class="label" style="margin-top:4px">${esc(model(d.model))}${d.type !== 'other' ? ' · ' + ({ gateway: 'Gateway', switch: 'Switch', ap: 'Access point', lte: 'Mobile backup' })[d.type] : ''}</div></div>
         ${!d.online ? '<span class="chip" style="background:var(--red-soft);color:var(--red)">Offline</span>' : d.upgrade ? `<span class="chip" style="background:var(--amber-soft);color:var(--amber)">Update${d.upgrade !== 'available' ? ' ' + esc(d.upgrade) : ' available'}</span>` : '<span class="chip" style="background:var(--green-soft);color:var(--green-dark)">Up to date</span>'}</div>
       <div class="kv"><div><div>IP</div><div class="mono">${esc(d.ip || '–')}</div></div><div><div>Firmware</div><div class="mono">${esc(d.version || '–')}</div></div><div><div>Uptime</div><div class="mono">${dur(d.uptime)}</div></div><div><div>${d.type === 'lte' ? 'Signal' : 'Clients'}</div><div class="mono">${d.type === 'lte' ? lteSignal() : d.type === 'gateway' ? '–' : d.clients}</div></div></div>
       <div><div class="meter"><span class="muted">CPU</span><span class="mono">${Math.round(d.cpu)} %</span></div><div class="bar"><div style="width:${pct(d.cpu)}%"></div></div>
       <div class="meter" style="margin-top:6px"><span class="muted">Memory</span><span class="mono">${Math.round(d.mem)} %</span></div><div class="bar"><div style="width:${pct(d.mem)}%"></div></div></div>
-    </article>`;
+    </a>`;
     const portClass = (p) => !p.up ? '' : p.poe > 0 ? 'ppoe' : p.speed >= 2500 ? 'pfast' : p.speed >= 1000 ? 'p1g' : 'pslow';
     const portLabel = (p) => !p.up ? '–' : p.poe > 0 ? p.poe.toFixed(1) + ' W' : p.speed >= 1000 ? p.speed / 1000 + 'G' : p.speed + 'M';
     const switches = snap.devices.filter((d) => d.ports && d.ports.length && d.type !== 'ap');
@@ -310,6 +310,89 @@ const views = {
       <div class="ports">${d.ports.map((p) => `<div class="port ${portClass(p)}" title="${esc(p.name || 'Port ' + p.idx)}${p.up ? ' · ' + p.speed + ' Mbps' : ' · down'}${p.sfp ? ' · SFP' : ''}"><span class="mono" style="font-size:12px">${p.idx}</span><span>${portLabel(p)}</span></div>`).join('')}</div>
       ${d.poeBudget ? `<div class="note" style="margin-top:14px">PoE <span class="mono" style="color:var(--text)">${d.poeUsed.toFixed(1)} / ${d.poeBudget} W</span></div>` : ''}
     </section>`).join('')}`;
+  },
+
+  // One device: an access point's radios, SSIDs and clients; a switch's ports.
+  device() {
+    const d = (snap.devices || []).find((x) => x.id === ui.deviceId);
+    if (!d) return `<div class="head"><div><a href="#/devices">← Devices</a><h1 style="margin-top:8px">Device not found</h1></div></div><div class="unavailable">This device isn't in the console's list (anymore).</div>`;
+    const typeName = { gateway: 'Gateway', switch: 'Switch', ap: 'Access point', lte: 'Mobile backup' }[d.type] || 'Device';
+    const myClients = snap.clients.filter((c) => c.deviceId === d.id);
+    const tile = (label, value, note = '') => `<div class="card tile"><div class="label">${label}</div><div style="font-size:18px;font-weight:700;margin-top:6px">${value}</div>${note ? `<div class="note">${note}</div>` : ''}</div>`;
+    const status = !d.online ? '<span class="chip" style="background:var(--red-soft);color:var(--red)">Offline</span>'
+      : d.upgrade ? `<span class="chip" style="background:var(--amber-soft);color:var(--amber)">Update${d.upgrade !== 'available' ? ' ' + esc(d.upgrade) : ' available'}</span>`
+        : '<span class="chip" style="background:var(--green-soft);color:var(--green-dark)">Up to date</span>';
+    let body = '';
+
+    if (d.radios && d.radios.length) {
+      const util = (u) => `<div style="display:flex;align-items:center;gap:8px;min-width:120px"><div class="bar" style="margin:0;flex:1"><div style="width:${pct(u)}%;background:${u >= 70 ? 'var(--red)' : u >= 45 ? 'var(--amber)' : 'var(--green)'}"></div></div><span class="mono">${Math.round(u)} %</span></div>`;
+      body += `<section class="card"><div class="card-head"><div><h2>Radios</h2><p class="note" style="margin-top:4px">Utilisation is how busy the channel is, from this AP and its neighbours. Above about 50 % Wi-Fi slows down.</p></div></div>
+        <div class="scroll"><table class="t"><thead><tr><th scope="col">Band</th><th scope="col">Channel</th><th scope="col">Width</th><th scope="col">Utilisation</th><th scope="col" class="r">Clients</th><th scope="col" class="r">Tx power</th><th scope="col" class="r">Satisfaction</th></tr></thead><tbody>
+        ${d.radios.map((r) => `<tr><td style="font-weight:600">${esc(r.band)}</td><td class="mono">${r.channel || '–'}</td><td class="mono">${r.width ? esc(r.width) + ' MHz' : '–'}</td><td>${util(r.utilisation)}</td><td class="r mono">${r.clients}</td><td class="r mono">${r.txPower ? r.txPower + ' dBm' : '–'}</td><td class="r mono">${r.satisfaction >= 0 ? Math.round(r.satisfaction) + ' %' : '–'}</td></tr>`).join('')}
+        </tbody></table></div></section>`;
+      if (d.ssids && d.ssids.length) {
+        body += `<section class="card"><div class="card-head"><h2>Wi-Fi networks</h2></div>
+          <div class="scroll"><table class="t"><thead><tr><th scope="col">SSID</th><th scope="col">Band</th><th scope="col" class="r">Clients</th></tr></thead><tbody>
+          ${d.ssids.map((x) => `<tr><td style="font-weight:600">${esc(x.name)}</td><td>${esc(x.band)}</td><td class="r mono">${x.clients}</td></tr>`).join('')}
+          </tbody></table></div></section>`;
+      }
+    }
+
+    if (d.ports && d.ports.length && d.type !== 'ap') {
+      const portClass = (p) => !p.up ? '' : p.poe > 0 ? 'ppoe' : p.speed >= 2500 ? 'pfast' : p.speed >= 1000 ? 'p1g' : 'pslow';
+      const portLabel = (p) => !p.up ? '–' : p.poe > 0 ? p.poe.toFixed(1) + ' W' : p.speed >= 1000 ? p.speed / 1000 + 'G' : p.speed + 'M';
+      const speed = (p) => !p.up ? '<span class="chip" style="background:var(--neutral-light);color:var(--text-muted)">Down</span>'
+        : `<span class="chip" style="background:${p.speed >= 2500 ? 'var(--blue-soft);color:var(--blue)' : p.speed >= 1000 ? 'var(--green-soft);color:var(--green-dark)' : 'var(--red-soft);color:var(--red)'}">${p.speed >= 1000 ? p.speed / 1000 + ' GbE' : p.speed + ' Mbps'}${p.fullDuplex || !p.speed ? '' : ' half'}</span>`;
+      const peer = (x) => x.kind === 'device' && x.id ? `<a href="#/devices/${encodeURIComponent(x.id)}">${esc(x.name)}</a>` : esc(x.name);
+      body += `<section class="card"><div class="card-head"><h2>Ports</h2><div class="legend">
+          <span><i class="sw" style="background:var(--green-light);box-shadow:inset 0 0 0 1px var(--green)"></i>1 GbE</span>
+          <span><i class="sw" style="background:var(--blue-light);box-shadow:inset 0 0 0 1px var(--blue)"></i>2.5 GbE +</span>
+          <span><i class="sw" style="background:var(--red-light);box-shadow:inset 0 0 0 1px var(--red)"></i>Below 1 GbE</span>
+          <span><i class="sw" style="background:var(--amber-light);box-shadow:inset 0 0 0 1px var(--amber)"></i>PoE</span></div></div>
+        <div class="ports" style="margin-bottom:20px">${d.ports.map((p) => `<button type="button" data-port="${p.idx}" class="port ${portClass(p)}" style="color:inherit;font:inherit;cursor:pointer" title="${esc(p.name || 'Port ' + p.idx)}${(p.peers || []).length ? ' · ' + esc(p.peers.map((x) => x.name).join(', ')) : ''}"><span class="mono" style="font-size:12px">${p.idx}</span><span>${portLabel(p)}</span></button>`).join('')}</div>
+        ${d.poeBudget ? `<div class="note" style="margin:-8px 0 16px">PoE in use: <span class="mono" style="color:var(--text)">${d.poeUsed.toFixed(1)} / ${d.poeBudget} W</span></div>` : ''}
+        <div class="scroll"><table class="t" style="min-width:820px"><thead><tr><th scope="col">Port</th><th scope="col">Connected</th><th scope="col">Link</th><th scope="col" class="r">In now</th><th scope="col" class="r">Out now</th><th scope="col" class="r">PoE</th><th scope="col" class="r">Errors</th></tr></thead><tbody>
+        ${d.ports.map((p) => `<tr id="port-${p.idx}"${ui.hlPort === p.idx ? ' class="hl"' : ''}><td><div style="font-weight:600">${p.idx}${p.uplink ? ' <span class="chip" style="background:var(--purple-soft);color:var(--purple)">Uplink</span>' : ''}${p.sfp ? ' <span class="tiny">SFP</span>' : ''}</div>${p.name && p.name !== 'Port ' + p.idx ? `<div class="tiny">${esc(p.name)}</div>` : ''}</td>
+          <td>${(p.peers || []).length ? p.peers.map(peer).join('<br>') : '<span class="muted">–</span>'}</td><td>${speed(p)}</td>
+          <td class="r mono">${p.up ? rateStr(p.rxBps) : '–'}</td><td class="r mono">${p.up ? rateStr(p.txBps) : '–'}</td>
+          <td class="r mono">${p.poe > 0 ? p.poe.toFixed(1) + ' W' : '–'}</td><td class="r mono" style="${p.errors ? 'color:var(--red)' : ''}">${p.errors ? Math.round(p.errors).toLocaleString() : '0'}</td></tr>`).join('')}
+        </tbody></table></div></section>`;
+    }
+
+    if (myClients.length) {
+      body += `<section class="card"><div class="card-head"><h2>Clients on ${esc(d.name)}</h2><a href="#/clients">All clients</a></div>
+        <div class="scroll"><table class="t"><thead><tr><th scope="col">Client</th><th scope="col">Network</th><th scope="col">${d.type === 'ap' ? 'Band' : 'Port'}</th>${d.type === 'ap' ? '<th scope="col">Signal</th>' : ''}<th scope="col" class="r">↓ / ↑ now</th></tr></thead><tbody>
+        ${myClients.map((c) => `<tr><td><div style="font-weight:500">${esc(c.name)}</div><div class="sub2">${esc(c.ip || c.mac)}</div></td><td>${chip(c.network)}</td><td>${d.type === 'ap' ? esc(c.band || '–') : c.port || '–'}</td>${d.type === 'ap' ? `<td>${signal(c.signal)}</td>` : ''}<td class="r mono" style="white-space:nowrap">${rateStr(c.rxBps)} / ${rateStr(c.txBps)}</td></tr>`).join('')}
+        </tbody></table></div></section>`;
+    }
+
+    return `<div class="head"><div><a href="#/devices">← Devices</a><h1 style="margin-top:8px">${esc(d.name)}</h1><p class="sub">${esc(model(d.model))} · ${typeName}</p></div>${status}</div>
+      <section class="grid g-tiles">
+        ${tile('IP address', `<span class="mono">${esc(d.ip || '–')}</span>`)}
+        ${tile('Firmware', `<span class="mono">${esc(d.version || '–')}</span>`, d.upgrade && d.upgrade !== 'available' ? 'Update to ' + esc(d.upgrade) : '')}
+        ${tile('Uptime', dur(d.uptime))}
+        ${tile('CPU · memory', `${Math.round(d.cpu)} % · ${Math.round(d.mem)} %`)}
+        ${d.type === 'gateway' ? '' : tile(d.type === 'lte' ? 'Signal' : 'Clients', d.type === 'lte' ? lteSignal() : myClients.length || d.clients)}
+        ${d.uplink ? tile('Uplink', d.uplinkId ? `<a href="#/devices/${encodeURIComponent(d.uplinkId)}" style="font-size:15px">${esc(d.uplink)}</a>` : esc(d.uplink)) : ''}
+      </section>
+      ${body || '<div class="unavailable">No radio or port details for this device.</div>'}`;
+  },
+
+  // Every network, with its clients and traffic.
+  networks() {
+    if (!ok('clients')) return `<div class="head"><h1>Networks</h1></div>${unavailable('clients')}`;
+    const nets = (snap.networks || []).filter((n) => n.name);
+    const maxBytes = Math.max(1, ...nets.map((n) => n.bytes));
+    const total = nets.reduce((a, n) => a + n.rxBps + n.txBps, 0);
+    return `<div class="head"><div><h1>Networks</h1><p class="sub">${nets.length} networks · ${snap.counts.clients} clients · ${rateStr(total)} right now. Traffic adds up what each network's clients used since they connected; click a network to see its clients.</p></div></div>
+      <section class="card"><div class="scroll" style="margin-top:-20px"><table class="t" style="min-width:820px"><thead><tr>
+        <th scope="col">Network</th><th scope="col">VLAN</th><th scope="col">Subnet</th><th scope="col" class="r">Clients</th><th scope="col" class="r">↓ / ↑ now</th><th scope="col">Traffic this session</th></tr></thead><tbody>
+        ${nets.map((n) => `<tr><td><button type="button" class="linkish" data-net-link="${esc(n.name)}">${chip(n.name)}</button>${n.purpose === 'guest' ? ' <span class="tiny">guest</span>' : ''}</td>
+          <td class="mono">${n.vlan || '–'}</td><td class="mono">${esc(n.subnet || '–')}</td>
+          <td class="r"><span class="mono" style="font-weight:600">${n.clients}</span><div class="tiny">${n.wifi} Wi-Fi · ${n.wired} wired</div></td>
+          <td class="r mono" style="white-space:nowrap">${rateStr(n.rxBps)} / ${rateStr(n.txBps)}</td>
+          <td><div style="display:flex;align-items:center;gap:10px;min-width:180px"><div class="bar" style="margin:0;flex:1"><div style="width:${(n.bytes / maxBytes) * 100}%;background:var(--dl)"></div></div><span class="mono" style="min-width:70px;text-align:right">${bytes(n.bytes)}</span></div></td></tr>`).join('')}
+      </tbody></table></div></section>`;
   },
 
   security() {
@@ -503,7 +586,7 @@ $('#nav-toggle').addEventListener('click', () => drawer(!$('#sidebar').classList
 $('#nav-overlay').addEventListener('click', () => drawer(false));
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') drawer(false); });
 
-const TITLES = { overview: 'Overview', clients: 'Clients', devices: 'Devices', security: 'Traffic & security' };
+const TITLES = { overview: 'Overview', clients: 'Clients', devices: 'Devices', device: 'Devices', networks: 'Networks', security: 'Traffic & security' };
 
 // The header pill: what needs attention most, like aa's status pill.
 function pillState() {
@@ -546,7 +629,9 @@ function render() {
     if (caret != null && el.setSelectionRange) el.setSelectionRange(caret, caret);
   }
   window.scrollTo(sx, sy);
-  document.querySelectorAll('.nav a').forEach((a) => { if (a.dataset.view === ui.view) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  const navView = ui.view === 'device' ? 'devices' : ui.view;
+  document.querySelectorAll('.nav a').forEach((a) => { if (a.dataset.view === navView) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  if (ui.view === 'device' && snap) { const d = (snap.devices || []).find((x) => x.id === ui.deviceId); if (d) $('#crumb').textContent = 'Devices › ' + d.name; }
   status();
 }
 
@@ -574,10 +659,18 @@ function status() {
 
 // ---------- events ----------
 function route() {
-  const v = (location.hash.match(/^#\/(\w+)/) || [])[1];
-  ui.view = views[v] ? v : 'overview';
-  $('#crumb').textContent = TITLES[ui.view];
-  document.title = TITLES[ui.view] + ' · UniFi dashboard';
+  const m = location.hash.match(/^#\/(\w+)(?:\/([^?#]+))?/) || [];
+  const v = m[1];
+  if (v === 'devices' && m[2]) {
+    ui.hlPort = null;
+    ui.view = 'device';
+    ui.deviceId = decodeURIComponent(m[2]);
+  } else {
+    ui.view = views[v] && v !== 'device' ? v : 'overview';
+  }
+  const dev = ui.view === 'device' && snap ? (snap.devices || []).find((d) => d.id === ui.deviceId) : null;
+  $('#crumb').textContent = ui.view === 'device' ? 'Devices › ' + (dev ? dev.name : 'Device') : TITLES[ui.view];
+  document.title = $('#crumb').textContent + ' · UniFi dashboard';
   drawer(false);
   render();
   $('#view').focus({ preventScroll: true });
@@ -589,6 +682,19 @@ $('#view').addEventListener('input', (e) => {
   if (e.target.id === 'q') { ui.q = e.target.value; render(); }
 });
 $('#view').addEventListener('click', (e) => {
+  const pb = e.target.closest('[data-port]');
+  if (pb) {
+    const row = document.getElementById('port-' + pb.dataset.port);
+    ui.hlPort = Number(pb.dataset.port);
+    if (row) {
+      document.querySelectorAll('tr.hl').forEach((r) => r.classList.remove('hl'));
+      row.classList.add('hl');
+      row.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    }
+    return;
+  }
+  const nl = e.target.closest('[data-net-link]');
+  if (nl) { ui.net = nl.dataset.netLink; location.hash = '#/clients'; return; }
   const rb = e.target.closest('[data-range]');
   if (rb) { setRange(rb.dataset.range); return; }
   const net = e.target.closest('[data-net]');

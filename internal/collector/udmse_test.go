@@ -150,6 +150,50 @@ func TestUDMSESnapshot(t *testing.T) {
 		}
 	}
 
+	// Access point radios and SSIDs; switch ports with what's plugged in.
+	var ap, sw Device
+	for _, d := range s.Devices {
+		switch d.ID {
+		case "a1":
+			ap = d
+		case "s1":
+			sw = d
+		}
+	}
+	if len(ap.Radios) != 2 || ap.Radios[0].Band != "2.4 GHz" || ap.Radios[0].Channel != 6 || ap.Radios[0].Width != "20" || ap.Radios[0].Utilisation != 41 || ap.Radios[1].Satisfaction != -1 {
+		t.Errorf("radios %+v", ap.Radios)
+	}
+	if len(ap.SSIDs) != 3 || ap.SSIDs[0].Name != "Home" || ap.Uplink != "SWITCH 1 (MK) · port 2" || ap.UplinkID != "s1" {
+		t.Errorf("ssids %+v uplink %q", ap.SSIDs, ap.Uplink)
+	}
+	if len(sw.Ports) != 3 || sw.Ports[0].RxBps != 1e6 || sw.Ports[0].Errors != 3 || !sw.Ports[2].Uplink || !sw.Ports[2].SFP {
+		t.Errorf("ports %+v", sw.Ports)
+	}
+	peers := func(p Port) (out []string) {
+		for _, x := range p.Peers {
+			out = append(out, x.Kind+":"+x.Name)
+		}
+		return
+	}
+	if got := strings.Join(peers(sw.Ports[0]), ","); got != "client:kms,client:Philips-hue" {
+		t.Errorf("port 1 peers %q", got)
+	}
+	if got := strings.Join(peers(sw.Ports[1]), ","); got != "device:AP 1 (MK)" {
+		t.Errorf("port 2 peers %q", got)
+	}
+
+	// Networks: every one, with clients and traffic.
+	nets := map[string]Network{}
+	for _, n := range s.Networks {
+		nets[n.Name] = n
+	}
+	if n := nets["Trusted"]; n.Clients != 2 || n.Wifi != 2 || n.Subnet != "10.100.0.1/24" || n.RxBps != 1e6 {
+		t.Errorf("Trusted %+v", n)
+	}
+	if n, ok := nets["Cameras"]; !ok || n.Clients != 0 || n.VLAN != 200 {
+		t.Errorf("Cameras %+v", n)
+	}
+
 	// No speed-test history: the gateway's last result stands in.
 	if len(s.SpeedTests) != 1 || s.SpeedTests[0].Down != 1686.2 {
 		t.Errorf("speed tests %+v", s.SpeedTests)
