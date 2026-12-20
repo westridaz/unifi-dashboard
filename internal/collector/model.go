@@ -39,6 +39,38 @@ type WAN struct {
 	Latency  float64 `json:"latency"` // ms, -1 when unknown
 	Drops    float64 `json:"drops"`
 	HasRates bool    `json:"hasRates"`
+	Links    []Link  `json:"links"` // every internet connection: WAN1, WAN2, LTE …
+	LTE      *LTE    `json:"lte,omitempty"`
+}
+
+// Link is one internet connection of the gateway.
+type Link struct {
+	Name         string  `json:"name"` // WAN, WAN2, LTE …
+	Kind         string  `json:"kind"` // ethernet | lte
+	Up           bool    `json:"up"`
+	Active       bool    `json:"active"` // carrying traffic right now
+	IP           string  `json:"ip"`
+	ISP          string  `json:"isp"`
+	Latency      float64 `json:"latency"`      // ms, -1 unknown
+	Availability float64 `json:"availability"` // %, -1 unknown
+}
+
+// LTE is a UniFi LTE/5G backup device (U-LTE, U-LTE Pro, U5G Max …).
+type LTE struct {
+	Name      string          `json:"name"`
+	Model     string          `json:"model"`
+	Connected bool            `json:"connected"`
+	Active    bool            `json:"active"` // failover in use
+	Operator  string          `json:"operator"`
+	Mode      string          `json:"mode"` // LTE, 5G NSA …
+	Band      string          `json:"band"`
+	Bars      int             `json:"bars"` // 0–5, -1 unknown
+	RSSI      float64         `json:"rssi"`
+	RSRP      float64         `json:"rsrp"`
+	RSRQ      float64         `json:"rsrq"`
+	SINR      float64         `json:"sinr"`
+	IP        string          `json:"ip"`
+	Has       map[string]bool `json:"has"` // which signal values were reported
 }
 
 type Gateway struct {
@@ -92,7 +124,7 @@ type Device struct {
 	ID        string  `json:"id"`
 	Name      string  `json:"name"`
 	Model     string  `json:"model"`
-	Type      string  `json:"type"` // gateway | switch | ap | other
+	Type      string  `json:"type"` // gateway | switch | ap | lte | other
 	MAC       string  `json:"mac"`
 	IP        string  `json:"ip"`
 	Version   string  `json:"version"`

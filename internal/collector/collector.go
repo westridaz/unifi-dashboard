@@ -235,6 +235,8 @@ func (col *Collector) pollLegacy(ctx context.Context, s *Snapshot) {
 		log.Printf("network list: %v", en)
 	}
 
+	wanStats := map[string]map[string]any{}
+	var gateway, lteDev map[string]any
 	for _, h := range health {
 		switch str(h, "subsystem") {
 		case "wan":
@@ -252,6 +254,11 @@ func (col *Collector) pollLegacy(ctx context.Context, s *Snapshot) {
 			s.Gateway.Name, s.Gateway.Version = str(h, "gw_name"), str(h, "gw_version")
 			if up := obj(obj(h, "uptime_stats"), "WAN"); s.WAN.Latency < 0 && has(up, "latency_average") {
 				s.WAN.Latency = num(up, "latency_average")
+			}
+			for name, v := range obj(h, "uptime_stats") {
+				if m, ok := v.(map[string]any); ok {
+					wanStats[strings.ToUpper(name)] = m
+				}
 			}
 		case "www":
 			if has(h, "latency") {
@@ -294,7 +301,12 @@ func (col *Collector) pollLegacy(ctx context.Context, s *Snapshot) {
 			dev.Ports = append(dev.Ports, port)
 		}
 		dev.PoEBudget = num(d, "total_max_power")
+		if dev.Type == "lte" || (dev.Type == "other" && hasPrefixKey(d, "lte_")) {
+			dev.Type = "lte"
+			lteDev = d
+		}
 		if dev.Type == "gateway" {
+			gateway = d
 			col.gwMAC = dev.MAC
 			s.Gateway.Name = firstOr(dev.Name, s.Gateway.Name)
 			s.Gateway.Model = dev.Model
@@ -323,6 +335,8 @@ func (col *Collector) pollLegacy(ctx context.Context, s *Snapshot) {
 		}
 	}
 	sortDevices(s.Devices)
+	s.WAN.Links, s.WAN.LTE = wanLinks(gateway, lteDev, wanStats, s.WAN)
+	logShapeOnce.Do(func() { logShape(gateway, lteDev, wanStats) })
 
 	netByID := map[string]Network{}
 	for _, n := range nets {
@@ -702,6 +716,9 @@ func (col *Collector) pollIntegration(ctx context.Context, s *Snapshot) {
 			Version: d.FirmwareVersion, Online: d.State == "ONLINE",
 			Uptime: int64(st.UptimeSec), CPU: st.CPU, Mem: st.Mem, Type: "other",
 		}
+		if deviceType(d.Model) == "lte" {
+			dev.Type = "lte"
+		}
 		if isGatewayModel(d.Model) || (d.IP != "" && strings.Contains(col.cfg.Host, "//"+d.IP)) {
 			dev.Type = "gateway"
 		}
@@ -867,6 +884,168 @@ func humanize(k string) string {
 		return k
 	}
 	return strings.ToUpper(k[:1]) + k[1:]
+}
+
+// ---------- multi-WAN and LTE ----------
+
+var logShapeOnce sync.Once
+
+func hasPrefixKey(m map[string]any, prefix string) bool {
+	for k := range m {
+		if strings.HasPrefix(k, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// wanLinks lists every internet connection the console reports. Field names
+// differ between UniFi OS versions, so several are tried for each value.
+func wanLinks(gw, lte map[string]any, stats map[string]map[string]any, w WAN) ([]Link, *LTE) {
+	var links []Link
+	activeIf := ""
+	if gw != nil {
+		activeIf = str(obj(gw, "uplink"), "ifname", "name", "comment")
+	}
+	for i := 1; i <= 4 && gw != nil; i++ {
+		key := "wan" + strconv.Itoa(i)
+		wm, ok := gw[key].(map[string]any)
+		if !ok || len(wm) == 0 {
+			continue
+		}
+		name := "WAN"
+		if i > 1 {
+			name = "WAN" + strconv.Itoa(i)
+		}
+		l := Link{
+			Name: firstOr(str(wm, "display_name", "networkgroup_name"), name),
+			Kind: "ethernet", Up: boolean(wm, "up"), IP: str(wm, "ip"),
+			ISP: str(wm, "isp_name", "isp_organization"), Latency: -1, Availability: -1,
+		}
+		if strings.Contains(strings.ToLower(str(wm, "type", "name", "ifname")), "lte") {
+			l.Kind = "lte"
+		}
+		ifn := str(wm, "ifname", "name")
+		l.Active = boolean(wm, "is_uplink") || (activeIf != "" && (activeIf == ifn || strings.EqualFold(activeIf, name)))
+		if st, ok := stats[strings.ToUpper(name)]; ok {
+			l.Latency, l.Availability = num(st, "latency_average"), num(st, "availability")
+			if !has(st, "availability") {
+				l.Availability = -1
+			}
+		}
+		links = append(links, l)
+	}
+	if len(links) == 0 { // fall back to the single WAN from stat/health
+		links = append(links, Link{Name: "WAN", Kind: "ethernet", Up: w.Status == "ok", Active: true, IP: w.IP, ISP: w.ISP, Latency: w.Latency, Availability: -1})
+	}
+	if len(links) == 1 && w.ISP != "" && links[0].ISP == "" {
+		links[0].ISP = w.ISP
+	}
+	// A WAN with an internet uplink set to "WAN" that is up, while none is
+	// marked active: the first one that is up carries the traffic.
+	anyActive := false
+	for _, l := range links {
+		anyActive = anyActive || l.Active
+	}
+	if !anyActive {
+		for i := range links {
+			if links[i].Up {
+				links[i].Active = true
+				break
+			}
+		}
+	}
+
+	if lte == nil {
+		return links, nil
+	}
+	info := &LTE{
+		Name: str(lte, "name", "model"), Model: str(lte, "model"),
+		Connected: boolean(lte, "lte_connected") || str(lte, "lte_state") == "connected",
+		Active:    boolean(lte, "lte_failover") || boolean(lte, "lte_failover_active"),
+		Operator:  str(lte, "lte_networkoperator", "lte_operator", "lte_operator_name", "lte_provider", "lte_isp"),
+		Mode:      strings.ToUpper(str(lte, "lte_mode", "lte_rat", "lte_network_type", "lte_access_technology")),
+		Band:      str(lte, "lte_band", "lte_bands", "lte_active_band"),
+		IP:        str(lte, "lte_ip", "lte_wan_ip"),
+		Bars:      -1,
+		Has:       map[string]bool{},
+	}
+	read := func(name string, keys ...string) float64 {
+		for _, k := range keys {
+			if has(lte, k) {
+				info.Has[name] = true
+				return num(lte, k)
+			}
+		}
+		return 0
+	}
+	info.RSSI = read("rssi", "lte_rssi")
+	info.RSRP = read("rsrp", "lte_rsrp")
+	info.RSRQ = read("rsrq", "lte_rsrq")
+	info.SINR = read("sinr", "lte_sinr", "lte_snr")
+	if has(lte, "lte_signal") || has(lte, "lte_signal_bars") {
+		info.Bars = int(num(lte, "lte_signal", "lte_signal_bars"))
+	}
+	if !info.Connected && num(lte, "state") == 1 && info.Operator != "" {
+		info.Connected = true
+	}
+	// Show the LTE line in the list of connections when the gateway didn't.
+	hasLTE := false
+	for i := range links {
+		if links[i].Kind == "lte" {
+			hasLTE = true
+			links[i].ISP = firstOr(links[i].ISP, info.Operator)
+			if info.Active {
+				links[i].Active = true
+			}
+		}
+	}
+	if !hasLTE {
+		links = append(links, Link{Name: "LTE", Kind: "lte", Up: info.Connected, Active: info.Active, IP: info.IP, ISP: info.Operator, Latency: -1, Availability: -1})
+	}
+	if info.Active {
+		for i := range links {
+			if links[i].Kind != "lte" {
+				links[i].Active = false
+			}
+		}
+	}
+	return links, info
+}
+
+// logShape prints which fields the console uses for WANs and LTE, once,
+// so unfamiliar firmware can be supported from a log line.
+func logShape(gw, lte map[string]any, stats map[string]map[string]any) {
+	keys := func(m map[string]any, filter func(string) bool) string {
+		var ks []string
+		for k := range m {
+			if filter == nil || filter(k) {
+				ks = append(ks, k)
+			}
+		}
+		sort.Strings(ks)
+		return strings.Join(ks, ",")
+	}
+	if gw != nil {
+		var parts []string
+		for _, w := range []string{"wan1", "wan2", "wan3", "uplink"} {
+			if m, ok := gw[w].(map[string]any); ok {
+				parts = append(parts, w+"{"+keys(m, nil)+"}")
+			}
+		}
+		log.Printf("shape: gateway %s", strings.Join(parts, " "))
+	}
+	var st []string
+	for k := range stats {
+		st = append(st, k)
+	}
+	sort.Strings(st)
+	log.Printf("shape: uptime_stats for %s", strings.Join(st, ","))
+	if lte != nil {
+		log.Printf("shape: LTE device type=%s model=%s fields %s", str(lte, "type"), str(lte, "model"), keys(lte, func(k string) bool { return strings.HasPrefix(k, "lte") || k == "uplink" }))
+	} else {
+		log.Printf("shape: no LTE device found in stat/device")
+	}
 }
 
 // isGatewayModel recognises consoles and gateways by model name, for when

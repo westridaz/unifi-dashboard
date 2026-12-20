@@ -92,7 +92,8 @@ func wave(base, amp float64) float64 {
 func health() []M {
 	return []M{
 		{"subsystem": "wan", "status": "ok", "wan_ip": "203.0.113.7", "isp_name": "Example ISP", "rx_bytes-r": wave(45e6, 25e6), "tx_bytes-r": wave(4e6, 2e6),
-			"gw_system-stats": M{"cpu": "17.8", "mem": "61.2", "uptime": "1051200"}, "gw_name": "Dream Machine SE", "gw_version": "4.3.6"},
+			"gw_system-stats": M{"cpu": "17.8", "mem": "61.2", "uptime": "1051200"}, "gw_name": "Dream Machine SE", "gw_version": "4.3.6",
+			"uptime_stats": M{"WAN": M{"availability": 100.0, "latency_average": 9}, "WAN2": M{"availability": 99.2, "latency_average": 38}}},
 		{"subsystem": "www", "status": "ok", "latency": 9, "drops": 0},
 		{"subsystem": "wlan", "num_user": 31}, {"subsystem": "lan", "num_user": 16},
 	}
@@ -123,7 +124,13 @@ func devices() []M {
 	}
 	return []M{
 		{"_id": "d1", "name": "Dream Machine SE", "model": "UDMPROSE", "type": "udm", "mac": "aa:00:00:00:00:01", "ip": "10.0.1.1", "version": "4.3.6", "state": 1, "uptime": 1051200,
-			"system-stats": M{"cpu": "17.8", "mem": "61.2"}, "temperatures": []M{{"name": "CPU", "value": 52.0}}, "wan1": M{"ipv6": []any{"2001:db8::1"}}},
+			"system-stats": M{"cpu": "17.8", "mem": "61.2"}, "temperatures": []M{{"name": "CPU", "value": 52.0}},
+			"wan1":   M{"ipv6": []any{"2001:db8::1"}, "up": true, "ip": "203.0.113.7", "ifname": "eth8", "name": "wan", "isp_name": "Example ISP"},
+			"wan2":   M{"up": true, "ip": "10.64.12.9", "ifname": "eth9", "name": "wan2", "type": "lte"},
+			"uplink": M{"ifname": "eth8", "name": "wan"}},
+		{"_id": "d6", "name": "LTE Backup", "model": "ULTEPEU", "type": "ulte", "mac": "aa:00:00:00:00:06", "ip": "10.0.1.20", "version": "1.1.4", "state": 1, "uptime": 1555200,
+			"system-stats": M{"cpu": "4", "mem": "30"}, "lte_connected": true, "lte_failover": false, "lte_networkoperator": "Example Mobile", "lte_mode": "lte",
+			"lte_band": "B20", "lte_signal": 4, "lte_rssi": -67, "lte_rsrp": -93, "lte_rsrq": -11, "lte_sinr": 14, "lte_ip": "10.64.12.9"},
 		{"_id": "d2", "name": "Core switch", "model": "USW-Pro-24-PoE", "type": "usw", "mac": "aa:00:00:00:00:02", "ip": "10.0.1.2", "version": "7.1.26", "state": 1, "uptime": 3542400,
 			"system-stats": M{"cpu": "9", "mem": "38"}, "num_sta": 16, "port_table": ports, "total_max_power": 400},
 		{"_id": "d3", "name": "U6 Pro Living", "model": "U6-Pro", "type": "uap", "mac": "aa:00:00:00:00:03", "ip": "10.0.1.11", "version": "6.7.31", "state": 1, "uptime": 21600,

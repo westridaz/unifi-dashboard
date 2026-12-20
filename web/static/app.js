@@ -108,13 +108,14 @@ const views = {
     return `
     <div class="head"><div><h1>Overview</h1><p class="sub">${esc(g.name || 'Gateway')}${g.model ? ' · ' + esc(model(g.model)) : ''}${g.version ? ' · UniFi OS ' + esc(g.version) : ''}</p></div></div>
     <section aria-label="Key figures" class="grid g-tiles">
-      ${tile(esc(w.isp || 'Internet'), `<div style="display:flex;align-items:center;gap:8px;margin-top:8px"><span class="dot ${wanOk ? 'dot-green' : w.status === 'down' ? 'dot-red' : 'dot-grey'}" style="width:10px;height:10px"></span><span style="font-size:22px;font-weight:700">${wanOk ? 'Online' : w.status === 'down' ? 'Down' : 'Unknown'}</span></div>`,
+      ${w.links.length > 1 ? linksTile(w) : tile(esc(w.isp || 'Internet'), `<div style="display:flex;align-items:center;gap:8px;margin-top:8px"><span class="dot ${wanOk ? 'dot-green' : w.status === 'down' ? 'dot-red' : 'dot-grey'}" style="width:10px;height:10px"></span><span style="font-size:22px;font-weight:700">${wanOk ? 'Online' : w.status === 'down' ? 'Down' : 'Unknown'}</span></div>`,
         `${w.ipv6 ? 'IPv4 + IPv6' : 'IPv4'}${w.uptime ? ' · up ' + dur(w.uptime) : ''}`)}
       ${tile('Download now', `<div class="big" style="color:var(--accent)">${dn} <small>${du}</small></div>`, w.hasRates ? `Peak today ${rateStr(w.peakRx)}` : 'Not reported by the console')}
       ${tile('Upload now', `<div class="big" style="color:var(--amber)">${un} <small>${uu}</small></div>`, w.hasRates ? `Peak today ${rateStr(w.peakTx)}` : 'Not reported by the console')}
       ${tile('Latency', `<div class="big">${w.latency >= 0 ? Math.round(w.latency) : '–'} <small>ms</small></div>`, w.drops ? `${w.drops} drops` : 'To the internet')}
       ${tile('Clients online', `<div class="big">${c.clients}</div>`, `${c.wifi} Wi-Fi · ${c.wired} wired`)}
     </section>
+    ${w.lte ? lteCard(w.lte) : ''}
     <section class="card">
       <div class="card-head"><h2>WAN throughput · 24 h</h2><div class="legend"><span><i class="sw" style="background:var(--accent)"></i>Download</span><span><i class="sw" style="background:var(--amber)"></i>Upload</span></div></div>
       ${throughputChart(snap.history)}
@@ -177,7 +178,7 @@ const views = {
     const card = (d) => `<article class="card dev">
       <div class="dev-head"><div><div style="display:flex;align-items:center;gap:8px"><span class="dot ${d.online ? (d.upgrade ? 'dot-amber' : 'dot-green') : 'dot-red'}"></span><h3>${esc(d.name)}</h3></div><div class="label" style="margin-top:4px">${esc(model(d.model))}${d.type !== 'other' ? ' · ' + d.type : ''}</div></div>
         ${!d.online ? '<span class="chip" style="background:var(--red-soft);color:#ff7b72">Offline</span>' : d.upgrade ? `<span class="chip" style="background:var(--amber-soft);color:var(--amber)">Update${d.upgrade !== 'available' ? ' ' + esc(d.upgrade) : ' available'}</span>` : '<span class="chip" style="background:var(--green-soft);color:#56d364">Up to date</span>'}</div>
-      <div class="kv"><div><div>IP</div><div class="mono">${esc(d.ip || '–')}</div></div><div><div>Firmware</div><div class="mono">${esc(d.version || '–')}</div></div><div><div>Uptime</div><div class="mono">${dur(d.uptime)}</div></div><div><div>Clients</div><div class="mono">${d.type === 'gateway' ? '–' : d.clients}</div></div></div>
+      <div class="kv"><div><div>IP</div><div class="mono">${esc(d.ip || '–')}</div></div><div><div>Firmware</div><div class="mono">${esc(d.version || '–')}</div></div><div><div>Uptime</div><div class="mono">${dur(d.uptime)}</div></div><div><div>${d.type === 'lte' ? 'Signal' : 'Clients'}</div><div class="mono">${d.type === 'lte' ? lteSignal() : d.type === 'gateway' ? '–' : d.clients}</div></div></div>
       <div><div class="meter"><span class="muted">CPU</span><span class="mono">${Math.round(d.cpu)} %</span></div><div class="bar"><div style="width:${pct(d.cpu)}%"></div></div>
       <div class="meter" style="margin-top:6px"><span class="muted">Memory</span><span class="mono">${Math.round(d.mem)} %</span></div><div class="bar"><div style="width:${pct(d.mem)}%"></div></div></div>
     </article>`;
@@ -245,6 +246,44 @@ const views = {
   },
 };
 
+// ---------- internet connections ----------
+function linksTile(w) {
+  const row = (l) => {
+    const state = !l.up ? ['Down', 'var(--red-soft)', '#ff7b72'] : l.active ? ['Active', 'var(--green-soft)', '#56d364'] : ['Standby', 'var(--blue-soft)', 'var(--blue)'];
+    return `<div style="display:flex;align-items:center;gap:8px;justify-content:space-between">
+      <div style="display:flex;align-items:center;gap:8px;min-width:0"><span class="dot ${l.up ? (l.active ? 'dot-green' : 'dot-accent') : 'dot-red'}"></span>
+      <div style="min-width:0"><div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(l.isp || l.name)}</div><div class="tiny">${esc(l.name)}${l.kind === 'lte' ? ' · mobile' : ''}${l.latency > 0 ? ' · ' + Math.round(l.latency) + ' ms' : ''}</div></div></div>
+      <span class="chip" style="background:${state[1]};color:${state[2]}">${state[0]}</span></div>`;
+  };
+  return `<div class="card tile" style="grid-column:span 2"><div class="label">Internet</div><div style="display:flex;flex-direction:column;gap:10px;margin-top:10px">${w.links.map(row).join('')}</div>
+    <div class="note">${w.ipv6 ? 'IPv4 + IPv6' : 'IPv4'}${w.uptime ? ' · up ' + dur(w.uptime) : ''}</div></div>`;
+}
+
+function lteCard(l) {
+  // Rough quality bands commonly used for LTE.
+  const q = {
+    rsrp: (v) => v >= -80 ? 0 : v >= -90 ? 1 : v >= -100 ? 2 : 3,
+    rsrq: (v) => v >= -10 ? 0 : v >= -15 ? 2 : 3,
+    sinr: (v) => v >= 20 ? 0 : v >= 13 ? 1 : v >= 0 ? 2 : 3,
+    rssi: (v) => v >= -65 ? 0 : v >= -75 ? 1 : v >= -85 ? 2 : 3,
+  };
+  const label = ['Excellent', 'Good', 'Fair', 'Poor'], color = ['var(--green)', 'var(--accent)', 'var(--amber)', 'var(--red)'];
+  const metric = (k, name, unit) => {
+    if (!l.has || !l.has[k]) return '';
+    const v = l[k], g = q[k](v);
+    return `<div class="card tile" style="background:var(--bg)"><div class="label">${name}</div><div class="big" style="font-size:22px">${v} <small>${unit}</small></div><div class="note" style="color:${color[g]}">${label[g]}</div></div>`;
+  };
+  const bars = l.bars >= 0 ? `<span aria-label="${l.bars} of 5 bars" style="display:inline-flex;align-items:flex-end;gap:2px;height:16px">${[1, 2, 3, 4, 5].map((i) => `<i style="width:4px;height:${i * 3 + 1}px;border-radius:1px;background:${i <= l.bars ? 'var(--accent)' : 'var(--border)'}"></i>`).join('')}</span>` : '';
+  const status = !l.connected ? ['Not connected', 'var(--red-soft)', '#ff7b72'] : l.active ? ['Failover active', 'var(--amber-soft)', 'var(--amber)'] : ['Standby', 'var(--blue-soft)', 'var(--blue)'];
+  const metrics = metric('rsrp', 'RSRP', 'dBm') + metric('rsrq', 'RSRQ', 'dB') + metric('sinr', 'SINR', 'dB') + metric('rssi', 'RSSI', 'dBm');
+  return `<section class="card">
+    <div class="card-head"><div style="display:flex;align-items:center;gap:10px"><h2>Mobile backup${l.operator ? ' · ' + esc(l.operator) : ''}</h2>${bars}</div>
+      <span class="chip" style="background:${status[1]};color:${status[2]}">${status[0]}</span></div>
+    <div class="note" style="margin:-4px 0 14px">${esc(l.name || l.model)}${l.mode ? ' · ' + esc(l.mode) : ''}${l.band ? ' · band ' + esc(l.band) : ''}${l.ip ? ' · ' + esc(l.ip) : ''}</div>
+    ${metrics ? `<div class="grid g-tiles">${metrics}</div>` : '<div class="muted" style="font-size:13px">The console reports no signal values for this device.</div>'}
+  </section>`;
+}
+
 // Connection problems with the console, shown above every screen.
 function problems() {
   const errs = Object.entries(snap.sources).filter(([k, v]) => v !== 'ok' && ['overview', 'clients', 'devices', 'user'].includes(k));
@@ -254,6 +293,14 @@ function problems() {
     <h2 style="color:var(--amber)">Can't read everything from the console</h2>
     <ul style="margin:10px 0 0;padding-left:18px">${errs.map(([k, v]) => `<li><b>${names[k]}:</b> <span class="mono" style="font-size:12px">${esc(v)}</span></li>`).join('')}</ul>
   </div>`;
+}
+
+function lteSignal() {
+  const l = snap.wan.lte;
+  if (!l) return '–';
+  if (l.has && l.has.rsrp) return l.rsrp + ' dBm';
+  if (l.has && l.has.rssi) return l.rssi + ' dBm';
+  return l.bars >= 0 ? l.bars + ' / 5' : '–';
 }
 
 function eventsList(list) {
@@ -340,6 +387,7 @@ function connect() {
     for (const k of ['history', 'clients', 'networks', 'devices', 'events', 'alerts', 'apps', 'speedTests']) snap[k] = snap[k] || [];
     snap.sources = snap.sources || {};
     snap.threats = snap.threats || {};
+    snap.wan.links = snap.wan.links || [];
     render();
   };
   es.onerror = () => { live = false; status(); };

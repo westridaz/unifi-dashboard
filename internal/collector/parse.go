@@ -76,6 +76,9 @@ func list(m map[string]any, k string) []map[string]any {
 }
 
 func deviceType(t string) string {
+	if lt := strings.ToLower(t); strings.Contains(lt, "lte") || strings.Contains(lt, "5g") {
+		return "lte"
+	}
 	switch t {
 	case "udm", "ugw", "uxg", "ucg", "gateway":
 		return "gateway"
