@@ -100,3 +100,10 @@ func TestBandName(t *testing.T) {
 		}
 	}
 }
+
+func TestThreatLabel(t *testing.T) {
+	d := map[string]any{"title_raw": "Threat Detected", "subcategory": "SECURITY_INTRUSION_PREVENTION"}
+	if got := threatLabel(d); got != "Threat detected · Intrusion prevention" {
+		t.Fatalf("got %q", got)
+	}
+}

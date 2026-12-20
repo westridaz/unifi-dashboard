@@ -1031,7 +1031,7 @@ func (col *Collector) threatsFromLog(ctx context.Context, now time.Time) ([]Aler
 		msg := systemLogMessage(d, str(d, "key"))
 		a := Alert{
 			Time:      int64(num(d, "timestamp", "time")),
-			Signature: firstOr(pick("SIGNATURE", "THREAT", "THREAT_NAME", "RULE", "SIGNATURE_NAME"), msg),
+			Signature: firstOr(pick("SIGNATURE", "THREAT", "THREAT_NAME", "RULE", "SIGNATURE_NAME"), threatLabel(d), msg),
 			Source:    pick("SRC_IP", "SOURCE_IP", "SOURCE", "SRC", "ATTACKER", "CLIENT"),
 			Country:   pick("SRC_COUNTRY", "COUNTRY", "SOURCE_COUNTRY", "COUNTRY_CODE"),
 			Dest:      pick("DST_IP", "DESTINATION_IP", "DESTINATION", "DST", "TARGET", "DEVICE"),
@@ -1059,6 +1059,24 @@ func (col *Collector) threatsFromLog(ctx context.Context, now time.Time) ([]Aler
 		alerts = alerts[:50]
 	}
 	return alerts, total, nil
+}
+
+// threatLabel names a detection when the log gives no signature:
+// "Threat detected · Intrusion prevention".
+func threatLabel(d map[string]any) string {
+	title := str(d, "title_raw", "title")
+	sub := strings.TrimPrefix(strings.ToUpper(str(d, "subcategory")), "SECURITY_")
+	if title == "" && sub == "" {
+		return ""
+	}
+	parts := []string{}
+	if title != "" {
+		parts = append(parts, humanize(strings.ReplaceAll(strings.ToUpper(title), " ", "_")))
+	}
+	if sub != "" {
+		parts = append(parts, humanize(sub))
+	}
+	return strings.Join(parts, " · ")
 }
 
 func topCountry(alerts []Alert) string {

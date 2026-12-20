@@ -211,7 +211,7 @@ const views = {
     <div class="head"><div><h1>Traffic &amp; security</h1><p class="sub">Traffic identification, speed tests and threat management</p></div></div>
     <section class="grid g-two">
       <div class="card" style="display:flex;flex-direction:column;gap:14px">
-        <h2>Top application categories</h2>
+        <div><h2>Top traffic categories · 24 h</h2><p class="note" style="margin-top:4px">Everything the gateway routes, including traffic between your own networks.</p></div>
         ${ok('apps') ? (apps.map((a) => `<div class="app-row"><div>${esc(a.name)}</div><div class="bar"><div style="width:${(a.bytes / max) * 100}%"></div></div><div class="mono r" style="text-align:right">${bytes(a.bytes)}</div></div>`).join('') || '<div class="muted">No traffic recorded yet.</div>') : unavailable('apps')}
       </div>
       <div class="card">
@@ -232,7 +232,7 @@ const views = {
     <section class="card">
       <div class="card-head"><h2>IDS / IPS alerts</h2></div>
       ${!ok('alerts') ? unavailable('alerts') : !snap.alerts.length ? '<div class="muted">No alerts in the last 7 days.</div>' : `<div class="scroll"><table class="t" style="min-width:820px">
-        <thead><tr><th scope="col">Time</th><th scope="col">Severity</th><th scope="col">Signature</th><th scope="col">Source</th><th scope="col">Destination</th><th scope="col" class="r">Action</th></tr></thead>
+        <thead><tr><th scope="col">Time</th><th scope="col">Severity</th><th scope="col">Detection</th><th scope="col">Source</th><th scope="col">Destination</th><th scope="col" class="r">Action</th></tr></thead>
         <tbody>${snap.alerts.slice(0, ui.alerts).map((a) => `<tr><td class="mono muted" style="white-space:nowrap">${when(a.time)}</td>
           <td><span class="chip" style="background:${sev[a.severity][0]};color:${sev[a.severity][1]}">${a.severity}</span></td>
           <td>${esc(a.signature)}</td><td class="mono">${esc(a.source)}${a.country ? ` <span class="muted">${esc(a.country)}</span>` : ''}</td><td class="mono">${esc(a.dest)}</td>
