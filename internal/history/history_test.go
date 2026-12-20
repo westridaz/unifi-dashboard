@@ -92,3 +92,28 @@ func fmtInt(n int64) string {
 	}
 	return string(b)
 }
+
+func TestLTEPeriodsAndSignal(t *testing.T) {
+	dir := t.TempDir()
+	s, _ := Open(dir, 30*24*time.Hour)
+	defer s.Close()
+	base := time.Now().Truncate(time.Minute).Add(-60 * time.Minute)
+	for i := 0; i < 50; i++ {
+		lte := (i >= 5 && i < 9) || (i >= 20 && i < 22) || i == 23 // 23 joins 20–21 (gap of 1 min)
+		s.Add(base.Add(time.Duration(i)*time.Minute), 1, 1, lte)
+	}
+	ps := s.LTEPeriods(base, base.Add(time.Hour))
+	if len(ps) != 2 || ps[1].End-ps[1].Start != 240 || ps[0].End-ps[0].Start != 240 {
+		t.Fatalf("periods %+v", ps)
+	}
+
+	sig := OpenSignal(dir, 30*24*time.Hour)
+	now := time.Now()
+	sig.Add(now, SignalPoint{RSRP: -92, Has: 1})
+	sig.Add(now.Add(time.Minute), SignalPoint{RSRP: -80, Has: 1}) // same 5-minute slot: skipped
+	sig.Close()
+	sig2 := OpenSignal(dir, 30*24*time.Hour)
+	if pts := sig2.Since(now.Add(-time.Hour)); len(pts) != 1 || pts[0].RSRP != -92 {
+		t.Fatalf("signal %+v", pts)
+	}
+}

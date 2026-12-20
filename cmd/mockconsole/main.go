@@ -50,6 +50,34 @@ func main() {
 	legacy("stat/event", func(*http.Request) any { return events() })
 	legacy("get/setting/ips", func(*http.Request) any { return []M{{"ips_mode": "ips"}} })
 
+	// Network 9+ system log, paged like the real one.
+	mux.HandleFunc("POST /proxy/network/v2/api/site/default/system-log/all", func(w http.ResponseWriter, r *http.Request) {
+		var q struct {
+			From int64 `json:"timestampFrom"`
+			To   int64 `json:"timestampTo"`
+			Size int   `json:"pageSize"`
+			Page int   `json:"pageNumber"`
+		}
+		json.NewDecoder(r.Body).Decode(&q)
+		var rows []M
+		for _, e := range systemLog() {
+			if t := e["timestamp"].(int64); t >= q.From && t <= q.To {
+				rows = append(rows, e)
+			}
+		}
+		if q.Size <= 0 {
+			q.Size = 50
+		}
+		lo, hi := q.Page*q.Size, (q.Page+1)*q.Size
+		if lo > len(rows) {
+			lo = len(rows)
+		}
+		if hi > len(rows) {
+			hi = len(rows)
+		}
+		json.NewEncoder(w).Encode(M{"data": rows[lo:hi], "totalCount": len(rows)})
+	})
+
 	// Integration API
 	integ := func(path string, v any) {
 		mux.HandleFunc("GET /proxy/network/integration/v1/"+path, func(w http.ResponseWriter, r *http.Request) {
@@ -260,3 +288,35 @@ func events() []M {
 }
 
 func itoa(i int) string { return strconv.Itoa(i) }
+
+var logStart = time.Now()
+
+// systemLog is a day of made-up system-log lines, newest first. Their times
+// stay fixed while the mock runs, so paging behaves like the real console.
+func systemLog() []M {
+	now := logStart.UnixMilli()
+	type cl struct{ name, mac string }
+	iot := []cl{{"Thermostat", "d8:f1:5b:00:00:0a"}, {"Living room TV", "3c:01:ef:00:00:a2"}, {"Guest phone", "6a:22:91:00:00:04"}}
+	var out []M
+	for i := 0; i < 260; i++ {
+		t := now - int64(i)*330000 - int64(i%7)*41000
+		c := iot[i%3]
+		switch {
+		case i%9 == 4:
+			out = append(out, M{"id": "r" + itoa(i), "key": "CLIENT_ROAMED_2", "category": "CLIENT_DEVICES", "severity": "LOW", "timestamp": t,
+				"message_raw": "{CLIENT} roamed from {FROM} to {TO}.", "parameters": M{"CLIENT": M{"id": "f4:d4:88:00:00:19", "name": "MacBook Pro"}, "FROM": M{"name": "U6 Pro Office"}, "TO": M{"name": "U6 Lite Hallway"}}})
+		case i%11 == 2:
+			out = append(out, M{"id": "c" + itoa(i), "key": "CLIENT_CONNECTED_WIRELESS_2", "category": "CLIENT_DEVICES", "severity": "LOW", "timestamp": t,
+				"message_raw": "{CLIENT} connected to {SSID} on {DEVICE}.", "parameters": M{"CLIENT": M{"id": "f4:d4:88:00:00:19", "name": "MacBook Pro"}, "SSID": M{"name": "Home"}, "DEVICE": M{"name": "U6 Pro Office"}}})
+		default:
+			pol, dst := "Block Untrusted to GW", M{"id": "d1", "name": "Dream Machine SE"}
+			if i%4 == 0 {
+				pol, dst = "Block IoT to LAN", M{"id": "f4:d4:88:00:00:19", "name": "MacBook Pro"}
+			}
+			out = append(out, M{"id": "b" + itoa(i), "key": "TRAFFIC_BLOCKED_KNOWN_SOURCE_CLIENT_AND_DESTINATION_DEVICE", "category": "SECURITY", "severity": "LOW", "timestamp": t,
+				"message_raw": "{CLIENT} was blocked from accessing {DEVICE} by the {POLICY} Firewall Policy.",
+				"parameters":  M{"CLIENT": M{"id": c.mac, "name": c.name}, "DEVICE": dst, "POLICY": M{"id": "p", "name": pol}}})
+		}
+	}
+	return out
+}

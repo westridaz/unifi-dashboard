@@ -28,6 +28,7 @@ type Snapshot struct {
 	Threats    Threats     `json:"threats"`
 	Apps       []App       `json:"apps"`
 	SpeedTests []SpeedTest `json:"speedTests"`
+	Blocks     *Blocks     `json:"blocks,omitempty"`
 }
 
 type WAN struct {

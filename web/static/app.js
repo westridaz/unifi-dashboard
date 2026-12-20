@@ -2,7 +2,7 @@
 
 // ---------- state ----------
 let snap = null;
-const ui = { view: 'overview', q: '', net: '', sort: 'bytes', dir: -1, alerts: 15 };
+const ui = { lteDays: 7, view: 'overview', q: '', net: '', sort: 'bytes', dir: -1, alerts: 15 };
 
 // ---------- helpers ----------
 const $ = (s) => document.querySelector(s);
@@ -61,12 +61,14 @@ function signal(dbm) {
 const models = { ULTEPEU: 'U-LTE Pro', ULTEPUS: 'U-LTE Pro', ULTE: 'U-LTE', UDMPROSE: 'UDM SE', UDMPRO: 'UDM Pro', UDM: 'UDM', UDR: 'UDR', UDMPROMAX: 'UDM Pro Max', UCGMAX: 'UCG Max', UCGULTRA: 'UCG Ultra', UXG: 'UXG' };
 const model = (m) => models[m] || m || '';
 
-// ---------- throughput chart ----------
-// History comes from /api/history per range; the chart's x axis always spans
-// the whole range, so gaps (dashboard off, console unreachable) show as gaps.
+// ---------- charts ----------
+// A throughput chart: download/upload over a time range. The x axis always
+// spans the whole range, so gaps (dashboard off, console unreachable) show.
+// Charts are kept by element id so hover works on each of them.
 const RANGES = [['1h', '1 h'], ['24h', '24 h'], ['7d', '7 d'], ['30d', '30 d']];
 const REFRESH = { '1h': 15e3, '24h': 60e3, '7d': 300e3, '30d': 300e3 };
 let hist = null, histLoading = false, histTimer = null;
+const charts = {}; // element id → {data, opts}
 try { ui.range = localStorage.getItem('range') || '24h'; } catch (e) { ui.range = '24h'; }
 if (!REFRESH[ui.range]) ui.range = '24h';
 
@@ -94,119 +96,150 @@ function setRange(r) {
   loadHistory();
 }
 
+const legend = (lte) => `<div class="legend"><span><i class="sw" style="background:var(--dl)"></i>Download</span><span><i class="sw" style="background:var(--ul)"></i>Upload</span>${lte ? '<span><i class="sw" style="background:var(--red-light);box-shadow:inset 0 0 0 1px var(--red)"></i>On LTE backup</span>' : ''}</div>`;
+
 function chartCard() {
   return `<section class="card">
     <div class="card-head"><div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap"><h2>WAN throughput</h2>
-      <div role="group" aria-label="Time range" class="seg">${RANGES.map(([k, l]) => `<button type="button" data-range="${k}" aria-pressed="${ui.range === k}">${l}</button>`).join('')}</div></div>
-      <div class="legend"><span><i class="sw" style="background:var(--dl)"></i>Download</span><span><i class="sw" style="background:var(--ul)"></i>Upload</span><span><i class="sw" style="background:var(--red-light);box-shadow:inset 0 0 0 1px var(--red)"></i>On LTE backup</span></div></div>
+      <div role="group" aria-label="Time range" class="seg small">${RANGES.map(([k, l]) => `<button type="button" data-range="${k}" aria-pressed="${ui.range === k}">${l}</button>`).join('')}</div></div>
+      ${legend(true)}</div>
     <div id="chart"></div>
   </section>`;
 }
 
 function drawChart() {
-  const el = document.getElementById('chart');
-  if (!el) return;
   if (!hist || hist.range !== ui.range) {
-    el.innerHTML = '<div class="unavailable">Loading…</div>';
+    const el = document.getElementById('chart');
+    if (el) el.innerHTML = '<div class="unavailable">Loading…</div>';
     return;
   }
-  const pts = hist.points || [];
+  drawSeries('chart', hist, { lte: true, label: 'WAN throughput over ' + ui.range });
+}
+
+// drawSeries draws {from, to, step, points: [{t, rx, tx, rxMax?, txMax?, lte?}]} into #id.
+function drawSeries(id, data, opts = {}) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  const pts = (data && data.points) || [];
   if (pts.length < 2) {
-    el.innerHTML = '<div class="unavailable">Collecting data. The chart fills in as the dashboard runs.</div>';
+    el.innerHTML = `<div class="unavailable">${opts.empty || 'Collecting data. The chart fills in as the dashboard runs.'}</div>`;
     return;
   }
-  const W = 900, H = 220, pad = 8;
-  const t0 = hist.from, t1 = hist.to, span = Math.max(1, t1 - t0), step = hist.step || 60;
+  charts[id] = { data, opts };
+  const W = 900, H = opts.height || 220, pad = 8;
+  const t0 = data.from, t1 = data.to, span = Math.max(1, t1 - t0), step = data.step || 60;
   const top = Math.max(1, ...pts.map((p) => Math.max(p.rx, p.tx))) * 1.12;
   const x = (t) => ((t - t0) / span) * W;
   const y = (v) => H - pad - (v / top) * (H - pad * 2);
-  // break the line where buckets are missing
+  const gap = (a, b) => b - a > step * 2.5;
   const path = (k) => {
     let d = '', prev = null;
     for (const p of pts) {
-      const cmd = prev === null || p.t - prev > step * 2.5 ? 'M' : 'L';
-      d += `${cmd}${x(p.t + step / 2).toFixed(1)},${y(p[k]).toFixed(1)} `;
+      d += `${prev === null || gap(prev, p.t) ? 'M' : 'L'}${x(p.t + step / 2).toFixed(1)},${y(p[k]).toFixed(1)} `;
       prev = p.t;
     }
     return d;
   };
   const area = () => {
-    let d = '', run = [];
+    let d = '', run = [], prev = null;
     const close = () => {
       if (run.length > 1) d += `M${x(run[0].t + step / 2).toFixed(1)},${H} ` + run.map((p) => `L${x(p.t + step / 2).toFixed(1)},${y(p.rx).toFixed(1)}`).join(' ') + ` L${x(run[run.length - 1].t + step / 2).toFixed(1)},${H}Z `;
       run = [];
     };
-    let prev = null;
-    for (const p of pts) {
-      if (prev !== null && p.t - prev > step * 2.5) close();
-      run.push(p); prev = p.t;
-    }
+    for (const p of pts) { if (prev !== null && gap(prev, p.t)) close(); run.push(p); prev = p.t; }
     close();
     return d;
   };
-  // LTE periods as shaded bands
-  let bands = '', start = null, last = null;
-  for (const p of pts.concat([{ t: Infinity }])) {
-    if (p.lte && start === null) start = p.t;
-    if ((!p.lte || p.t - last > step * 2.5) && start !== null) {
-      bands += `<rect x="${x(start).toFixed(1)}" y="0" width="${Math.max(2, x(last + step) - x(start)).toFixed(1)}" height="${H}" style="fill:var(--red);fill-opacity:.14"/>`;
-      start = p.lte ? p.t : null;
+  let bands = '';
+  if (opts.lte) {
+    let start = null, last = null;
+    for (const p of pts.concat([{ t: Infinity }])) {
+      if (p.lte && start === null) start = p.t;
+      if ((!p.lte || p.t - last > step * 2.5) && start !== null) {
+        bands += `<rect x="${x(start).toFixed(1)}" y="0" width="${Math.max(2, x(last + step) - x(start)).toFixed(1)}" height="${H}" style="fill:var(--red);fill-opacity:.14"/>`;
+        start = p.lte ? p.t : null;
+      }
+      last = p.t;
     }
-    last = p.t;
   }
   const grid = [0.25, 0.5, 0.75].map((f) => `<line x1="0" x2="${W}" y1="${(H * f).toFixed(0)}" y2="${(H * f).toFixed(0)}"/>`).join('');
   const long = span > 2 * 86400;
-  const fmt = (s) => long
-    ? new Date(s * 1000).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })
-    : hhmm(s * 1000);
+  const fmt = (s) => long ? new Date(s * 1000).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' }) : hhmm(s * 1000);
   const ticks = [];
   for (let i = 0; i <= 6; i++) ticks.push(`<span>${i === 6 ? 'now' : fmt(t0 + (span * i) / 6)}</span>`);
   const peakRx = Math.max(...pts.map((p) => p.rxMax || p.rx)), peakTx = Math.max(...pts.map((p) => p.txMax || p.tx));
-  el.innerHTML = `<div class="chart-box" style="position:relative" data-w="${W}">
-      <svg role="img" aria-label="WAN throughput over ${esc(ui.range)}: peak ${esc(rateStr(peakRx))} down, ${esc(rateStr(peakTx))} up" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="width:100%;height:220px;display:block">
+  el.innerHTML = `<div class="chart-box" data-chart="${id}" style="position:relative">
+      <svg role="img" aria-label="${esc(opts.label || 'Traffic')}: peak ${esc(rateStr(peakRx))} down, ${esc(rateStr(peakTx))} up" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="width:100%;height:${H}px;display:block">
         ${bands}
         <g style="stroke:var(--border)" stroke-width="1">${grid}<line x1="0" x2="${W}" y1="${H - 1}" y2="${H - 1}"/></g>
         <path d="${area()}" style="fill:var(--dl);fill-opacity:.12"/>
         <path d="${path('rx')}" fill="none" style="stroke:var(--dl)" stroke-width="2" vector-effect="non-scaling-stroke"/>
         <path d="${path('tx')}" fill="none" style="stroke:var(--ul)" stroke-width="2" vector-effect="non-scaling-stroke"/>
-        <line id="hover-line" x1="0" x2="0" y1="0" y2="${H}" style="stroke:var(--text-muted)" stroke-width="1" vector-effect="non-scaling-stroke" visibility="hidden"/>
+        <line class="hover-line" x1="0" x2="0" y1="0" y2="${H}" style="stroke:var(--text-muted)" stroke-width="1" vector-effect="non-scaling-stroke" visibility="hidden"/>
       </svg>
       <div class="tiny mono" style="position:absolute;top:2px;left:4px">${esc(rateStr(top / 1.12))}</div>
-      <div id="hover-tip" class="tip" hidden></div>
+      <div class="tip" hidden></div>
     </div>
     <div class="mono tiny" style="display:flex;justify-content:space-between;margin-top:6px">${ticks.join('')}</div>
-    <div class="note">Peak in this range: ${esc(rateStr(peakRx))} down · ${esc(rateStr(peakTx))} up${long ? ' · each point is ' + Math.round(step / 60) + ' min' : ''}</div>`;
-  if (ui.hover != null) showHover(ui.hover);
+    <div class="note">Peak: ${esc(rateStr(peakRx))} down · ${esc(rateStr(peakTx))} up${step > 60 ? ' · each point is ' + Math.round(step / 60) + ' min' : ''}</div>`;
+  if (ui.hover && ui.hover.id === id) showHover(id, ui.hover.frac);
 }
 
-// Hover: nearest bucket to the pointer, with its time and values.
-function showHover(frac) {
-  const box = document.querySelector('.chart-box');
-  if (!box || !hist || !hist.points.length) return;
-  const t = hist.from + frac * (hist.to - hist.from);
+// Hover: the nearest bucket to the pointer, with its time and values.
+function showHover(id, frac) {
+  const c = charts[id], box = document.querySelector(`.chart-box[data-chart="${id}"]`);
+  if (!c || !box) return;
+  const { data } = c, step = data.step || 60;
+  const t = data.from + frac * (data.to - data.from);
   let best = null;
-  for (const p of hist.points) if (!best || Math.abs(p.t - t) < Math.abs(best.t - t)) best = p;
-  if (!best || Math.abs(best.t - t) > hist.step * 3) return hideHover(false);
-  const W = 900, step = hist.step;
-  const xv = ((best.t + step / 2 - hist.from) / (hist.to - hist.from)) * W;
-  const line = document.getElementById('hover-line'), tip = document.getElementById('hover-tip');
+  for (const p of data.points) if (!best || Math.abs(p.t - t) < Math.abs(best.t - t)) best = p;
+  if (!best || Math.abs(best.t - t) > step * 3) return hideHover(false);
+  const W = 900, xv = ((best.t + step / 2 - data.from) / (data.to - data.from)) * W;
+  const line = box.querySelector('.hover-line'), tip = box.querySelector('.tip');
   line.setAttribute('x1', xv); line.setAttribute('x2', xv); line.setAttribute('visibility', 'visible');
-  const when = step > 60
-    ? new Date(best.t * 1000).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }) + '–' + hhmm((best.t + step) * 1000)
-    : new Date(best.t * 1000).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
-  tip.innerHTML = `<div class="tiny">${esc(when)}${best.lte ? ' · <span style="color:var(--red)">on LTE</span>' : ''}</div>
-    <div><span style="color:var(--dl)">↓</span> <span class="mono">${esc(rateStr(best.rx))}</span>${step > 60 && best.rxMax > best.rx * 1.2 ? ` <span class="tiny">peak ${esc(rateStr(best.rxMax))}</span>` : ''}</div>
-    <div><span style="color:var(--ul)">↑</span> <span class="mono">${esc(rateStr(best.tx))}</span>${step > 60 && best.txMax > best.tx * 1.2 ? ` <span class="tiny">peak ${esc(rateStr(best.txMax))}</span>` : ''}</div>`;
+  const start = new Date(best.t * 1000).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+  const peak = (v, m) => step > 60 && m > v * 1.2 ? ` <span class="tiny">peak ${esc(rateStr(m))}</span>` : '';
+  tip.innerHTML = `<div class="tiny">${esc(start)}${step > 60 ? '–' + hhmm((best.t + step) * 1000) : ''}${best.lte ? ' · <span style="color:var(--red)">on LTE</span>' : ''}</div>
+    <div><span style="color:var(--dl)">↓</span> <span class="mono">${esc(rateStr(best.rx))}</span>${peak(best.rx, best.rxMax)}</div>
+    <div><span style="color:var(--ul)">↑</span> <span class="mono">${esc(rateStr(best.tx))}</span>${peak(best.tx, best.txMax)}</div>
+    ${best.signal ? `<div class="tiny">Signal ${best.signal} dBm</div>` : ''}`;
   tip.hidden = false;
   const bw = box.clientWidth, px = (xv / W) * bw;
-  tip.style.left = Math.min(Math.max(0, px + 12), bw - tip.offsetWidth) + 'px';
-  if (px + 12 + tip.offsetWidth > bw) tip.style.left = Math.max(0, px - tip.offsetWidth - 12) + 'px';
+  tip.style.left = (px + 12 + tip.offsetWidth > bw ? Math.max(0, px - tip.offsetWidth - 12) : px + 12) + 'px';
 }
 function hideHover(clear = true) {
   if (clear) ui.hover = null;
-  const line = document.getElementById('hover-line'), tip = document.getElementById('hover-tip');
-  if (line) line.setAttribute('visibility', 'hidden');
-  if (tip) tip.hidden = true;
+  document.querySelectorAll('.chart-box .hover-line').forEach((l) => l.setAttribute('visibility', 'hidden'));
+  document.querySelectorAll('.chart-box .tip').forEach((t) => { t.hidden = true; });
+}
+
+// A small line chart for signal values, e.g. RSRP over a week.
+function lineChart(points, series, from, to, opts = {}) {
+  const W = 900, H = opts.height || 160, pad = 10;
+  const vals = points.flatMap((p) => series.filter((s) => s.has(p)).map((s) => p[s.key]));
+  if (!series.some((s) => points.filter(s.has).length >= 2)) return `<div class="unavailable">${opts.empty || 'Not enough readings yet.'}</div>`;
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  if (hi - lo < 6) { lo -= 3; hi += 3; }
+  const x = (t) => ((t - from) / Math.max(1, to - from)) * W;
+  const y = (v) => pad + (1 - (v - lo) / (hi - lo)) * (H - pad * 2);
+  const gapS = opts.gap || 900;
+  const paths = series.map((s) => {
+    let d = '', prev = null;
+    for (const p of points) {
+      if (!s.has(p)) { prev = null; continue; }
+      d += `${prev === null || p.t - prev > gapS ? 'M' : 'L'}${x(p.t).toFixed(1)},${y(p[s.key]).toFixed(1)} `;
+      prev = p.t;
+    }
+    return `<path d="${d}" fill="none" style="stroke:${s.color}" stroke-width="2" vector-effect="non-scaling-stroke"/>`;
+  }).join('');
+  const long = to - from > 2 * 86400;
+  const fmt = (s) => long ? new Date(s * 1000).toLocaleDateString([], { weekday: 'short', day: 'numeric' }) : hhmm(s * 1000);
+  const ticks = [0, 1, 2, 3, 4].map((i) => `<span>${i === 4 ? 'now' : fmt(from + ((to - from) * i) / 4)}</span>`).join('');
+  return `<div style="position:relative"><svg role="img" aria-label="${esc(opts.label || 'Signal')}" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="width:100%;height:${H}px;display:block">
+      <g style="stroke:var(--border)" stroke-width="1"><line x1="0" x2="${W}" y1="${pad}" y2="${pad}"/><line x1="0" x2="${W}" y1="${H / 2}" y2="${H / 2}"/><line x1="0" x2="${W}" y1="${H - pad}" y2="${H - pad}"/></g>${paths}</svg>
+    <div class="tiny mono" style="position:absolute;top:0;left:4px">${Math.round(hi)} ${opts.unit || ''}</div>
+    <div class="tiny mono" style="position:absolute;bottom:0;left:4px">${Math.round(lo)} ${opts.unit || ''}</div></div>
+    <div class="mono tiny" style="display:flex;justify-content:space-between;margin-top:6px">${ticks}</div>`;
 }
 
 // ---------- views ----------
@@ -236,7 +269,7 @@ const views = {
       <div class="card">
         <div class="card-head"><h2>${hasBytes ? 'Top clients' : 'Clients'}</h2><a href="#/clients">All clients</a></div>
         ${ok('clients') ? `<div class="scroll"><table class="t"><thead><tr><th scope="col">Client</th><th scope="col">${hasBytes ? 'Network' : 'Connected via'}</th><th scope="col" class="r">${hasBytes ? 'Traffic' : 'Uptime'}</th></tr></thead><tbody>
-          ${top.map((cl) => `<tr><td>${esc(cl.name)}</td><td>${hasBytes ? chip(cl.network) : esc(cl.via || (cl.wired ? 'Wired' : 'Wi-Fi'))}</td><td class="r mono">${hasBytes ? bytes(cl.bytes) : dur(cl.uptime)}</td></tr>`).join('') || '<tr><td colspan="3" class="muted">No clients</td></tr>'}
+          ${top.map((cl) => `<tr><td><a href="#/clients/${encodeURIComponent(cl.mac)}" style="color:var(--text);font-weight:500">${esc(cl.name)}</a></td><td>${hasBytes ? chip(cl.network) : esc(cl.via || (cl.wired ? 'Wired' : 'Wi-Fi'))}</td><td class="r mono">${hasBytes ? bytes(cl.bytes) : dur(cl.uptime)}</td></tr>`).join('') || '<tr><td colspan="3" class="muted">No clients</td></tr>'}
         </tbody></table></div>` : unavailable('clients')}
       </div>
       <div class="card">
@@ -276,7 +309,7 @@ const views = {
       <div class="scroll"><table class="t" style="min-width:900px">
         <thead><tr>${th('name', 'Name')}${th('ip', 'IP address')}${th('network', 'Network')}<th scope="col">Connected via</th>${th('signal', 'Signal')}${th('now', '↓ / ↑ now', 'r')}${th('uptime', 'Uptime', 'r')}</tr></thead>
         <tbody>${list.map((c) => `<tr>
-          <td><div style="font-weight:500">${esc(c.name)}</div><div class="sub2">${esc(c.mac)}</div></td>
+          <td><a href="#/clients/${encodeURIComponent(c.mac)}" style="font-weight:600;color:var(--text)">${esc(c.name)}</a><div class="sub2">${esc(c.mac)}</div></td>
           <td class="mono">${esc(c.ip || '–')}</td><td>${chip(c.network)}</td><td>${esc(c.via || '–')}</td><td>${signal(c.signal)}</td>
           <td class="r mono" style="white-space:nowrap">${rateStr(c.rxBps)} / ${rateStr(c.txBps)}</td><td class="r mono">${dur(c.uptime)}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">No clients match.</td></tr>'}
         </tbody></table></div>
@@ -378,6 +411,66 @@ const views = {
       ${body || '<div class="unavailable">No radio or port details for this device.</div>'}`;
   },
 
+  // One client: what it is now, its last 24 hours and what the log says about it.
+  client() {
+    const mac = ui.clientMac;
+    const c = snap.clients.find((x) => x.mac.toLowerCase() === mac.toLowerCase());
+    if (!detail.client || detail.client.mac !== mac || Date.now() - detail.client.at > 60e3) loadClient(mac);
+    const d = detail.client && detail.client.mac === mac ? detail.client.data : null;
+    const name = c ? c.name : (d && d.events[0] ? d.events[0].message.split(' ')[0] : mac);
+    const dev = c && c.deviceId ? (snap.devices || []).find((x) => x.id === c.deviceId) : null;
+    const tile = (label, value, note = '') => `<div class="card tile"><div class="label">${label}</div><div style="font-size:17px;font-weight:700;margin-top:6px">${value}</div>${note ? `<div class="note">${note}</div>` : ''}</div>`;
+    const sigPts = d ? d.points.filter((p) => p.signal) : [];
+    return `<div class="head"><div><a href="#/clients">← Clients</a><h1 style="margin-top:8px">${esc(name)}</h1><p class="sub mono">${esc(c ? c.ip : '')}${c && c.ip ? ' · ' : ''}${esc(mac)}</p></div>
+        ${c ? '<span class="chip" style="background:var(--green-soft);color:var(--green-dark)">Connected</span>' : '<span class="chip" style="background:var(--neutral-light);color:var(--text-muted)">Not connected now</span>'}</div>
+      ${c ? `<section class="grid g-tiles">
+        ${tile('Network', chip(c.network), c.vlan ? 'VLAN ' + c.vlan : '')}
+        ${tile('Connected via', dev ? `<a href="#/devices/${encodeURIComponent(dev.id)}">${esc(dev.name)}</a>` : esc(c.via || '–'), dev ? esc(c.wired ? (c.port ? 'Port ' + c.port : 'Wired') : [c.band, c.via.split(' · ').slice(2).join(' · ')].filter(Boolean).join(' · ')) : '')}
+        ${c.wired ? tile('Link', 'Wired', esc(c.via.split(' · ').slice(-1)[0] || '')) : tile('Signal', signal(c.signal))}
+        ${tile('Now', `<span class="mono" style="font-size:15px">${rateStr(c.rxBps)} ↓ · ${rateStr(c.txBps)} ↑</span>`)}
+        ${tile('This session', bytes(c.bytes), 'Connected ' + dur(c.uptime))}
+      </section>` : ''}
+      <section class="card"><div class="card-head"><h2>Traffic · last 24 h</h2>${legend(false)}</div><div id="client-chart">${d ? '' : '<div class="unavailable">Loading…</div>'}</div></section>
+      ${sigPts.length > 1 ? `<section class="card"><div class="card-head"><h2>Wi-Fi signal · last 24 h</h2><span class="tiny">Above −60 dBm is good, below −72 dBm weak</span></div>
+        ${lineChart(sigPts, [{ key: 'signal', color: 'var(--green)', has: (p) => p.signal }], d.from, d.to, { unit: 'dBm', label: 'Signal over 24 hours', gap: d.step * 3 })}</section>` : ''}
+      <section class="card"><div class="card-head"><h2>Events · last 24 h</h2></div>
+        ${!d ? '<div class="unavailable">Loading…</div>' : !d.logOk ? '<div class="unavailable">The console\'s system log isn\'t available, so there are no events per client.</div>' : eventsList(d.events.slice(0, ui.allEvents ? 50 : 15).map((e) => ({ ...e, category: '' })))
+          + (d.events.length > 15 && !ui.allEvents ? `<div style="padding-top:12px"><button type="button" class="btn" id="all-events">Show all ${d.events.length}</button></div>` : '')}</section>`;
+  },
+
+  // The LTE backup: when it took over, and how good its signal was.
+  lte() {
+    const l = snap.wan.lte, link = (snap.wan.links || []).find((x) => x.kind === 'lte');
+    if (!detail.lte || detail.lte.days !== ui.lteDays || Date.now() - detail.lte.at > 120e3) loadLTE(ui.lteDays);
+    const d = detail.lte && detail.lte.days === ui.lteDays ? detail.lte.data : null;
+    const now = Date.now() / 1000;
+    const periods = d ? d.periods : [];
+    const monthAgo = now - 30 * 86400;
+    const inMonth = periods.filter((p) => p.end >= monthAgo);
+    const totalSec = inMonth.reduce((a, p) => a + (p.end - p.start), 0);
+    const sig = d ? d.signal : [];
+    const has = (bit) => (p) => (p.has & bit) !== 0;
+    const from = now - ui.lteDays * 86400;
+    return `<div class="head"><div><a href="#/overview">← Overview</a><h1 style="margin-top:8px">LTE backup</h1><p class="sub">${esc([l && (l.name || model(l.model)), l && l.operator, l && l.mode, l && l.band && 'band ' + l.band].filter(Boolean).join(' · ') || 'Mobile backup')}</p></div>
+        <div role="group" aria-label="Time range" class="seg small">${[[1, '24 h'], [7, '7 d'], [30, '30 d']].map(([k, t]) => `<button type="button" data-lte-days="${k}" aria-pressed="${ui.lteDays === k}">${t}</button>`).join('')}</div></div>
+      <section class="grid g-tiles">
+        <div class="card tile"><div class="label">Status</div><div style="font-size:17px;font-weight:700;margin-top:6px">${!link ? '–' : !link.up ? '<span style="color:var(--red)">Unavailable</span>' : link.active ? '<span style="color:var(--amber)">Carrying traffic</span>' : 'Standby'}</div>${link && link.latency > 0 ? `<div class="note">Latency ${Math.round(link.latency)} ms</div>` : ''}</div>
+        <div class="card tile"><div class="label">Failovers · 30 days</div><div class="big">${d ? inMonth.length : '–'}</div><div class="note">${d ? (totalSec ? dur(totalSec) + ' on LTE in total' : 'Never on LTE') : ''}</div></div>
+        <div class="card tile"><div class="label">Last failover</div><div style="font-size:17px;font-weight:700;margin-top:6px">${periods[0] ? when(periods[0].start * 1000) : '–'}</div><div class="note">${periods[0] ? (periods[0].open ? 'still on LTE' : 'lasted ' + dur(periods[0].end - periods[0].start)) : 'Not in the stored history'}</div></div>
+        <div class="card tile"><div class="label">Signal now</div><div style="font-size:17px;font-weight:700;margin-top:6px">${l ? lteSignal() : '–'}</div><div class="note">${l && l.bars >= 0 ? l.bars + ' of 5 bars' : ''}</div></div>
+      </section>
+      <section class="card"><div class="card-head"><div><h2>Signal strength</h2><p class="note" style="margin-top:4px">RSRP and RSSI in dBm; closer to zero is better. One reading every 5 minutes.</p></div>
+          <div class="legend"><span><i class="sw" style="background:var(--dl)"></i>RSRP</span><span><i class="sw" style="background:var(--purple)"></i>RSSI</span></div></div>
+        ${!d ? '<div class="unavailable">Loading…</div>' : lineChart(sig, [{ key: 'rsrp', color: 'var(--dl)', has: has(1) }, { key: 'rssi', color: 'var(--purple)', has: has(4) }], from, now, { unit: 'dBm', label: 'RSRP and RSSI', empty: 'The dashboard stores a reading every 5 minutes; the chart fills in from now on.' })}</section>
+      ${sig.some(has(2)) || sig.some(has(8)) ? `<section class="card"><div class="card-head"><div><h2>Signal quality</h2><p class="note" style="margin-top:4px">RSRQ and SINR in dB; higher is better.</p></div>
+          <div class="legend"><span><i class="sw" style="background:var(--green)"></i>RSRQ</span><span><i class="sw" style="background:var(--ul)"></i>SINR</span></div></div>
+        ${lineChart(sig, [{ key: 'rsrq', color: 'var(--green)', has: has(2) }, { key: 'sinr', color: 'var(--ul)', has: has(8) }], from, now, { unit: 'dB', label: 'RSRQ and SINR' })}</section>` : ''}
+      <section class="card"><div class="card-head"><h2>Failovers</h2><span class="tiny">From the dashboard's own history (last ${snap.historyDays || 30} days)</span></div>
+        ${!d ? '<div class="unavailable">Loading…</div>' : !periods.length ? '<div class="muted" style="font-size:13.5px">No failover to LTE in the stored history.</div>' : `<div class="scroll"><table class="t"><thead><tr><th scope="col">Started</th><th scope="col">Ended</th><th scope="col" class="r">Duration</th></tr></thead><tbody>
+          ${periods.slice(0, 50).map((p) => `<tr><td class="mono">${when(p.start * 1000)}</td><td class="mono">${p.open ? '<span style="color:var(--amber)">still on LTE</span>' : when(p.end * 1000)}</td><td class="r mono">${dur(p.end - p.start)}</td></tr>`).join('')}
+        </tbody></table></div>`}</section>`;
+  },
+
   // Every network, with its clients and traffic.
   networks() {
     if (!ok('clients')) return `<div class="head"><h1>Networks</h1></div>${unavailable('clients')}`;
@@ -434,6 +527,7 @@ const views = {
           <td class="r" style="color:${/block|drop/i.test(a.action) ? 'var(--green)' : 'var(--muted)'}">${esc(a.action)}</td></tr>`).join('')}</tbody></table></div>
       ${snap.alerts.length > ui.alerts ? `<div style="padding-top:12px"><button class="btn" id="more-alerts">Show ${Math.min(25, snap.alerts.length - ui.alerts)} more</button> <span class="note">of the latest ${snap.alerts.length}</span></div>` : ''}`}
     </section>
+    ${blocksCard()}
     <section class="card">
       <div class="card-head"><h2>Events</h2></div>
       ${ok('events') ? eventsList(snap.events) : unavailable('events')}
@@ -473,11 +567,51 @@ function lteCard(l) {
   const status = !l.connected ? ['Not connected', 'var(--red-soft)', 'var(--red)'] : l.active ? ['Failover active', 'var(--amber-soft)', 'var(--amber)'] : ['Standby', 'var(--blue-soft)', 'var(--blue)'];
   const metrics = metric('rsrp', 'RSRP', 'dBm') + metric('rsrq', 'RSRQ', 'dB') + metric('sinr', 'SINR', 'dB') + metric('rssi', 'RSSI', 'dBm');
   return `<section class="card">
-    <div class="card-head"><div style="display:flex;align-items:center;gap:10px"><h2>Mobile backup${l.operator ? ' · ' + esc(l.operator) : ''}</h2>${bars}</div>
+    <div class="card-head"><div style="display:flex;align-items:center;gap:10px"><h2>Mobile backup${l.operator ? ' · ' + esc(l.operator) : ''}</h2>${bars}<a href="#/lte" style="font-size:13px">History</a></div>
       <span class="chip" style="background:${status[1]};color:${status[2]}">${status[0]}</span></div>
     <div class="note" style="margin:-4px 0 14px">${[l.name || l.model, l.mode, l.band && 'band ' + l.band, l.ip].filter((v, i, a) => v && a.findIndex((x) => String(x).toLowerCase() === String(v).toLowerCase()) === i).map(esc).join(' · ')}</div>
     ${metrics ? `<div class="grid g-tiles">${metrics}</div>` : '<div class="muted" style="font-size:13px">The console reports no signal values for this device.</div>'}
   </section>`;
+}
+
+// ---------- detail data (client page, LTE page) ----------
+const detail = {};
+async function loadClient(mac) {
+  if (detail.clientLoading === mac) return;
+  detail.clientLoading = mac;
+  try {
+    const r = await fetch('api/client/' + encodeURIComponent(mac));
+    if (r.ok) detail.client = { mac, at: Date.now(), data: await r.json() };
+  } catch (e) { /* keep */ }
+  detail.clientLoading = null;
+  if (ui.view === 'client' && ui.clientMac === mac) render();
+}
+async function loadLTE(days) {
+  if (detail.lteLoading === days) return;
+  detail.lteLoading = days;
+  try {
+    const r = await fetch('api/lte?days=' + days);
+    if (r.ok) detail.lte = { days, at: Date.now(), data: await r.json() };
+  } catch (e) { /* keep */ }
+  detail.lteLoading = null;
+  if (ui.view === 'lte') render();
+}
+
+// ---------- firewall blocks ----------
+function blocksCard() {
+  if (!ok('blocks')) return `<section class="card"><div class="card-head"><h2>Firewall blocks · 24 h</h2></div>${unavailable('blocks')}</section>`;
+  const b = snap.blocks;
+  if (!b) return '';
+  const maxH = Math.max(1, ...b.hourly);
+  const known = new Set(snap.clients.map((c) => c.mac.toLowerCase()));
+  const name = (x) => x.id && known.has(x.id.toLowerCase()) ? `<a href="#/clients/${encodeURIComponent(x.id)}">${esc(x.name)}</a>` : esc(x.name);
+  const list = (title, rows, link) => `<div><div class="label" style="margin-bottom:8px">${title}</div>${rows.length ? rows.map((r) => `<div style="display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid var(--border);font-size:13.5px"><span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${link ? name(r) : esc(r.name)}</span><span class="mono">${r.n.toLocaleString()}</span></div>`).join('') : '<div class="muted" style="font-size:13px">–</div>'}</div>`;
+  return `<section class="card"><div class="card-head"><div><h2>Firewall blocks · 24 h</h2><p class="note" style="margin-top:4px">Traffic your firewall policies stopped, from the console's system log.</p></div><div class="big" style="margin:0">${b.total.toLocaleString()}</div></div>
+    <div aria-label="Blocks per hour, last 24 hours" role="img" style="display:flex;align-items:flex-end;gap:3px;height:56px;margin-bottom:6px">${b.hourly.map((n, i) => `<div title="${n} blocks, ${23 - i === 0 ? 'this hour' : 23 - i + ' h ago'}" style="flex:1;height:${Math.max(2, (n / maxH) * 56)}px;background:var(--red);opacity:${n ? 0.75 : 0.15};border-radius:2px 2px 0 0"></div>`).join('')}</div>
+    <div class="mono tiny" style="display:flex;justify-content:space-between;margin-bottom:18px"><span>24 h ago</span><span>12 h ago</span><span>now</span></div>
+    <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:24px">
+      ${list('Most blocked devices', b.clients, true)}${list('Policies', b.policies)}${list('Blocked destinations', b.targets)}
+    </div></section>`;
 }
 
 // ---------- notifications ----------
@@ -586,7 +720,7 @@ $('#nav-toggle').addEventListener('click', () => drawer(!$('#sidebar').classList
 $('#nav-overlay').addEventListener('click', () => drawer(false));
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') drawer(false); });
 
-const TITLES = { overview: 'Overview', clients: 'Clients', devices: 'Devices', device: 'Devices', networks: 'Networks', security: 'Traffic & security' };
+const TITLES = { overview: 'Overview', clients: 'Clients', client: 'Clients', devices: 'Devices', device: 'Devices', networks: 'Networks', lte: 'Overview › LTE backup', security: 'Traffic & security' };
 
 // The header pill: what needs attention most, like aa's status pill.
 function pillState() {
@@ -619,6 +753,9 @@ function render() {
     html = `<div class="head"><h1>Something went wrong</h1></div><div class="unavailable">This screen couldn't be drawn: ${esc(err.message)}. The raw data is at <a href="api/snapshot">api/snapshot</a>.</div>`;
   }
   $('#view').innerHTML = html;
+  if (ui.view === 'client' && detail.client && detail.client.mac === ui.clientMac) {
+    drawSeries('client-chart', detail.client.data, { label: 'Traffic over 24 hours', empty: 'No traffic recorded for this client yet. The dashboard keeps 24 hours per client, from when it started.' });
+  }
   if (ui.view === 'overview') {
     drawChart();
     if (!hist || hist.range !== ui.range) loadHistory();
@@ -629,7 +766,7 @@ function render() {
     if (caret != null && el.setSelectionRange) el.setSelectionRange(caret, caret);
   }
   window.scrollTo(sx, sy);
-  const navView = ui.view === 'device' ? 'devices' : ui.view;
+  const navView = { device: 'devices', client: 'clients', lte: 'overview' }[ui.view] || ui.view;
   document.querySelectorAll('.nav a').forEach((a) => { if (a.dataset.view === navView) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   if (ui.view === 'device' && snap) { const d = (snap.devices || []).find((x) => x.id === ui.deviceId); if (d) $('#crumb').textContent = 'Devices › ' + d.name; }
   status();
@@ -661,15 +798,20 @@ function status() {
 function route() {
   const m = location.hash.match(/^#\/(\w+)(?:\/([^?#]+))?/) || [];
   const v = m[1];
-  if (v === 'devices' && m[2]) {
+  if (v === 'clients' && m[2]) {
+    ui.allEvents = false;
+    ui.view = 'client';
+    ui.clientMac = decodeURIComponent(m[2]);
+  } else if (v === 'devices' && m[2]) {
     ui.hlPort = null;
     ui.view = 'device';
     ui.deviceId = decodeURIComponent(m[2]);
   } else {
-    ui.view = views[v] && v !== 'device' ? v : 'overview';
+    ui.view = views[v] && v !== 'device' && v !== 'client' ? v : 'overview';
   }
   const dev = ui.view === 'device' && snap ? (snap.devices || []).find((d) => d.id === ui.deviceId) : null;
-  $('#crumb').textContent = ui.view === 'device' ? 'Devices › ' + (dev ? dev.name : 'Device') : TITLES[ui.view];
+  const cl = ui.view === 'client' && snap ? snap.clients.find((c) => c.mac.toLowerCase() === (ui.clientMac || '').toLowerCase()) : null;
+  $('#crumb').textContent = ui.view === 'device' ? 'Devices › ' + (dev ? dev.name : 'Device') : ui.view === 'client' ? 'Clients › ' + (cl ? cl.name : ui.clientMac) : TITLES[ui.view];
   document.title = $('#crumb').textContent + ' · UniFi dashboard';
   drawer(false);
   render();
@@ -682,6 +824,8 @@ $('#view').addEventListener('input', (e) => {
   if (e.target.id === 'q') { ui.q = e.target.value; render(); }
 });
 $('#view').addEventListener('click', (e) => {
+  const ld = e.target.closest('[data-lte-days]');
+  if (ld) { ui.lteDays = Number(ld.dataset.lteDays); render(); return; }
   const pb = e.target.closest('[data-port]');
   if (pb) {
     const row = document.getElementById('port-' + pb.dataset.port);
@@ -704,14 +848,15 @@ $('#view').addEventListener('click', (e) => {
   if (e.target.id === 'csv') exportCSV();
   if (e.target.id === 'more-alerts') { ui.alerts += 25; render(); }
   if (e.target.id === 'notify-test') testNotify();
+  if (e.target.id === 'all-events') { ui.allEvents = true; render(); }
 });
 
 $('#view').addEventListener('pointermove', (e) => {
   const box = e.target.closest && e.target.closest('.chart-box');
-  if (!box) { if (ui.hover != null) hideHover(); return; }
+  if (!box) { if (ui.hover) hideHover(); return; }
   const r = box.getBoundingClientRect();
-  ui.hover = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
-  showHover(ui.hover);
+  ui.hover = { id: box.dataset.chart, frac: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) };
+  showHover(ui.hover.id, ui.hover.frac);
 });
 $('#view').addEventListener('pointerleave', () => hideHover());
 

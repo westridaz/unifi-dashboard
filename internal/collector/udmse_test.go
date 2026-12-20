@@ -194,6 +194,15 @@ func TestUDMSESnapshot(t *testing.T) {
 		t.Errorf("Cameras %+v", n)
 	}
 
+	// Firewall blocks from the system log; events per client by MAC.
+	if b := s.Blocks; b == nil || b.Total != 1 || b.Clients[0].Name != "Philips-hue" || b.Clients[0].ID != "02:aa:00:00:00:04" ||
+		b.Policies[0].Name != "Block Untrusted to GW" || b.Targets[0].Name != "ROUTER" {
+		t.Errorf("blocks %+v", s.Blocks)
+	}
+	if ev := col.Client("02:AA:00:00:00:01").Events; len(ev) != 1 || ev[0].Message != "iPhone roamed." {
+		t.Errorf("client events %+v", ev)
+	}
+
 	// No speed-test history: the gateway's last result stands in.
 	if len(s.SpeedTests) != 1 || s.SpeedTests[0].Down != 1686.2 {
 		t.Errorf("speed tests %+v", s.SpeedTests)

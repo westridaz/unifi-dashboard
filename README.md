@@ -5,10 +5,11 @@ A self-hosted dashboard for a UniFi OS console (built against a Dream Machine SE
 | Screen | What's on it |
 |---|---|
 | **Overview** | WAN and LTE backup status, live download/upload with today's peaks, latency, clients online, throughput chart (1 h to 30 d, values on hover, LTE periods marked), top clients, recent events, gateway CPU/memory/temperature, device count and updates |
-| **Clients** | Every connected client with IP, MAC, network/VLAN, the AP or switch port it's on, Wi-Fi band and signal, live traffic and uptime. Filter per network, search, sort, export CSV |
+| **Clients** | Every connected client with IP, MAC, network/VLAN, the AP or switch port it's on, Wi-Fi band and signal, live traffic and uptime. Filter per network, search, sort, export CSV. Click one for its page: traffic and Wi-Fi signal over the last 24 h, and what the system log says about it (connects, roams, blocks) |
 | **Devices** | A card per adopted device (firmware, update available, uptime, clients, CPU/memory). Click one for its detail page: an access point's radios (channel, width, utilisation, clients, satisfaction), Wi-Fi networks and clients; a switch's ports (link speed, traffic in/out, PoE, errors, what is plugged in, uplink) |
 | **Networks** | Every network/VLAN with its subnet, clients (Wi-Fi/wired), live traffic and traffic this session; click one for its clients |
-| **Traffic & security** | Top traffic categories, speed-test history (with a threshold), IDS/IPS alerts with source country, IPS mode, events |
+| **Traffic & security** | Top traffic categories, speed-test history (with a threshold), IDS/IPS alerts, IPS mode, firewall blocks of the last 24 h (per hour, most blocked devices, policies, destinations), events, notifications |
+| **LTE backup** | From the Overview's mobile-backup card: status, failovers in the last 30 days with their duration, and signal strength and quality over 24 h / 7 d / 30 d |
 
 The page updates itself after each poll (server-sent events), so there is no refresh button. The backend polls the console once and caches the result, so ten open tabs cost the console nothing extra.
 
@@ -110,7 +111,7 @@ All settings are environment variables, see [`.env.example`](.env.example).
 | `DASH_USER` / `DASH_PASS` | | Optional basic auth |
 | `LISTEN` | `:8080` | Inside the container |
 | `DATA_DIR` | `/data` | Where the throughput history is kept (`history.csv`, one line per minute) |
-| `HISTORY_DAYS` | `30` | How many days of history to keep (30 days ≈ 2 MB) |
+| `HISTORY_DAYS` | `30` | How many days of WAN and LTE history to keep (30 days ≈ 3 MB). Per-client history is always 24 h (`clients.gob.gz`) |
 | `UPDATE_CHECK` | `true` | Show in the sidebar when a newer release exists (asks GitHub every 6 h) |
 | `DEBUG` | `false` | Enables `/api/debug/probe` |
 

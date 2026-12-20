@@ -35,6 +35,10 @@ type Collector struct {
 	slow        slowData
 	gwMAC       string
 	counters    map[string]counter // port byte counters from the last poll
+	logCache    []logEntry         // system log, 24 h, newest first
+	logOK       bool
+	clientsHist *history.Clients
+	lteSignal   *history.Signal
 	versionInfo func() version.Info
 	watch       *watcher
 	uplinkTest  *SpeedTest // last speed test the gateway reports, when no history is available
@@ -47,6 +51,7 @@ type slowData struct {
 	threats Threats
 	apps    []App
 	tests   []SpeedTest
+	blocks  *Blocks
 	sources map[string]string
 }
 
@@ -115,6 +120,8 @@ func (col *Collector) Run(ctx context.Context) {
 			log.Printf("history: %v (chart history won't be kept)", err)
 		}
 		col.hist = h
+		col.clientsHist = history.OpenClients(col.cfg.DataDir)
+		col.lteSignal = history.OpenSignal(col.cfg.DataDir, time.Duration(col.cfg.HistoryDays)*24*time.Hour)
 	}
 	t := time.NewTicker(col.cfg.PollInterval)
 	defer t.Stop()
@@ -125,11 +132,48 @@ func (col *Collector) Run(ctx context.Context) {
 			if col.hist != nil {
 				col.hist.Close()
 			}
+			col.clientsHist.Save()
+			col.lteSignal.Close()
 			return
 		case <-t.C:
 			col.poll(ctx)
 		}
 	}
+}
+
+// ClientDetail is everything the client page shows beyond the snapshot.
+type ClientDetail struct {
+	From   int64                 `json:"from"`
+	To     int64                 `json:"to"`
+	Step   int64                 `json:"step"`
+	Points []history.ClientPoint `json:"points"`
+	Events []ClientEvent         `json:"events"`
+	LogOK  bool                  `json:"logOk"`
+}
+
+func (col *Collector) Client(mac string) ClientDetail {
+	from, to, step, pts := col.clientsHist.Query(mac, time.Now(), 288)
+	col.mu.RLock()
+	ev := col.clientEvents(mac)
+	ok := col.logOK
+	col.mu.RUnlock()
+	return ClientDetail{From: from, To: to, Step: step, Points: pts, Events: ev, LogOK: ok}
+}
+
+// LTEDetail is the mobile backup's history.
+type LTEDetail struct {
+	Periods []history.Period      `json:"periods"`
+	Signal  []history.SignalPoint `json:"signal"`
+	Days    int                   `json:"days"`
+}
+
+func (col *Collector) LTE(days int) LTEDetail {
+	now := time.Now()
+	d := LTEDetail{Days: days, Signal: col.lteSignal.Since(now.Add(-time.Duration(days) * 24 * time.Hour))}
+	if col.hist != nil {
+		d.Periods = col.hist.LTEPeriods(now.Add(-time.Duration(col.cfg.HistoryDays)*24*time.Hour), now)
+	}
+	return d
 }
 
 // History returns the chart data for [from, to] in about n points.
@@ -202,6 +246,7 @@ func (col *Collector) poll(ctx context.Context) {
 	if col.slow.tests != nil {
 		s.SpeedTests = col.slow.tests
 	}
+	s.Blocks = col.slow.blocks
 	if len(s.SpeedTests) == 0 && col.uplinkTest != nil {
 		s.SpeedTests = []SpeedTest{*col.uplinkTest}
 	}
@@ -211,6 +256,21 @@ func (col *Collector) poll(ctx context.Context) {
 
 	if col.versionInfo != nil {
 		s.Version = col.versionInfo()
+	}
+	if s.Sources["clients"] == "ok" && col.clientsHist != nil {
+		for _, c := range s.Clients {
+			col.clientsHist.Add(s.UpdatedAt, c.MAC, c.RxBps, c.TxBps, c.Signal)
+		}
+		col.clientsHist.Tick(s.UpdatedAt)
+	}
+	if l := s.WAN.LTE; l != nil && col.lteSignal != nil {
+		var has uint8
+		for i, k := range []string{"rsrp", "rsrq", "rssi", "sinr"} {
+			if l.Has[k] {
+				has |= 1 << i
+			}
+		}
+		col.lteSignal.Add(s.UpdatedAt, history.SignalPoint{RSRP: l.RSRP, RSRQ: l.RSRQ, RSSI: l.RSSI, SINR: l.SINR, Has: has})
 	}
 	if s.WAN.HasRates && col.hist != nil {
 		onLTE := false
@@ -702,6 +762,15 @@ func (col *Collector) pollSlow(ctx context.Context) {
 		}
 	}()
 	wg.Wait()
+
+	// The system log, for firewall blocks and per-client events.
+	if err := col.refreshLog(ctx, now); err != nil {
+		set("blocks", status(err))
+	} else {
+		b := col.blocks(now)
+		col.slow.blocks = &b
+		set("blocks", "ok")
+	}
 
 	// IPS mode from the site settings (read-only).
 	if set, err := col.c.Legacy(ctx, "get/setting/ips", nil); err == nil && len(set) > 0 {

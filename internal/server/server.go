@@ -80,6 +80,23 @@ func New(cfg config.Config, col *collector.Collector, n *notify.Notifier, static
 		json.NewEncoder(w).Encode(map[string]any{"sent": n.Channels()})
 	})
 
+	// One client's last 24 h and the system-log lines about it.
+	mux.HandleFunc("GET /api/client/{mac}", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		json.NewEncoder(w).Encode(col.Client(r.PathValue("mac")))
+	})
+	// The LTE backup: failover periods and signal (days=1..30).
+	mux.HandleFunc("GET /api/lte", func(w http.ResponseWriter, r *http.Request) {
+		days, _ := strconv.Atoi(r.URL.Query().Get("days"))
+		if days < 1 || days > 30 {
+			days = 7
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		json.NewEncoder(w).Encode(col.LTE(days))
+	})
+
 	// Chart data: /api/history?range=1h|24h|7d|30d
 	mux.HandleFunc("GET /api/history", func(w http.ResponseWriter, r *http.Request) {
 		ranges := map[string]time.Duration{"1h": time.Hour, "6h": 6 * time.Hour, "24h": 24 * time.Hour, "7d": 7 * 24 * time.Hour, "30d": 30 * 24 * time.Hour}
