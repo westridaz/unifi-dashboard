@@ -236,7 +236,7 @@ func (col *Collector) pollLegacy(ctx context.Context, s *Snapshot) {
 	}
 
 	wanStats := map[string]map[string]any{}
-	var gateway, lteDev map[string]any
+	var gateway, lteDev, lteGuess map[string]any
 	for _, h := range health {
 		switch str(h, "subsystem") {
 		case "wan":
@@ -301,10 +301,14 @@ func (col *Collector) pollLegacy(ctx context.Context, s *Snapshot) {
 			dev.Ports = append(dev.Ports, port)
 		}
 		dev.PoEBudget = num(d, "total_max_power")
-		// The U-LTE family reports type "uap" on some versions: go by model too.
-		if dev.Type == "lte" || deviceType(dev.Model) == "lte" || hasPrefixKey(d, "lte_") {
+		// The U-LTE family reports type "uap" on some versions, so go by model.
+		// Other devices can carry lte_* fields too; they only count when no
+		// device is an LTE model.
+		if dev.Type == "lte" || deviceType(dev.Model) == "lte" {
 			dev.Type = "lte"
 			lteDev = d
+		} else if lteGuess == nil && hasPrefixKey(d, "lte_connected") {
+			lteGuess = d
 		}
 		if dev.Type == "gateway" {
 			gateway = d
@@ -334,6 +338,9 @@ func (col *Collector) pollLegacy(ctx context.Context, s *Snapshot) {
 		if dev.Online {
 			s.Counts.DevicesOnline++
 		}
+	}
+	if lteDev == nil {
+		lteDev = lteGuess
 	}
 	sortDevices(s.Devices)
 	s.WAN.Links, s.WAN.LTE = wanLinks(gateway, lteDev, wanStats, s.WAN)
@@ -1036,9 +1043,7 @@ func wanLinks(gw, lte map[string]any, stats map[string]map[string]any, w WAN) ([
 	if has(lte, "lte_signal") || has(lte, "lte_signal_bars") {
 		info.Bars = int(num(lte, "lte_signal", "lte_signal_bars"))
 	}
-	if !info.Connected && num(lte, "state") == 1 && info.Operator != "" {
-		info.Connected = true
-	}
+	explicit := has(lte, "lte_connected") || has(lte, "lte_state")
 	// Show the LTE line in the list of connections when the gateway didn't.
 	hasLTE := false
 	for i := range links {
@@ -1047,6 +1052,13 @@ func wanLinks(gw, lte map[string]any, stats map[string]map[string]any, w WAN) ([
 			links[i].ISP = firstOr(links[i].ISP, info.Operator)
 			if info.Active {
 				links[i].Active = true
+			}
+		}
+	}
+	if !explicit { // no connection field: trust the failover line's own monitor
+		for _, l := range links {
+			if l.Kind == "lte" && l.Up {
+				info.Connected = true
 			}
 		}
 	}
@@ -1132,7 +1144,7 @@ func logShape(gw, lte map[string]any, stats map[string]map[string]any, devices, 
 		log.Printf("shape: uptime_stats[%s] = %v", name, m)
 	}
 	if lte != nil {
-		log.Printf("shape: LTE device type=%s model=%s fields %s", str(lte, "type"), str(lte, "model"), keys(lte, func(k string) bool { return strings.HasPrefix(k, "lte") || k == "uplink" }))
+		log.Printf("shape: LTE device type=%s model=%s fields %s", str(lte, "type"), str(lte, "model"), keys(lte, nil))
 	} else {
 		log.Printf("shape: no LTE device found in stat/device")
 	}
