@@ -29,15 +29,16 @@ type Collector struct {
 	snap Snapshot
 	subs map[chan []byte]struct{}
 
-	history  []Point
-	peakDay  int
-	peakRx   float64
-	peakTx   float64
-	siteID   string // Integration API site id
-	lastSlow time.Time
-	slow     slowData
-	gwMAC    string
-	filled   bool // tried loading history from the console
+	history    []Point
+	peakDay    int
+	peakRx     float64
+	peakTx     float64
+	siteID     string // Integration API site id
+	lastSlow   time.Time
+	slow       slowData
+	gwMAC      string
+	uplinkTest *SpeedTest // last speed test the gateway reports, when no history is available
+	filled     bool       // tried loading history from the console
 }
 
 type slowData struct {
@@ -167,6 +168,9 @@ func (col *Collector) poll(ctx context.Context) {
 	}
 	if col.slow.tests != nil {
 		s.SpeedTests = col.slow.tests
+	}
+	if len(s.SpeedTests) == 0 && col.uplinkTest != nil {
+		s.SpeedTests = []SpeedTest{*col.uplinkTest}
 	}
 	for k, v := range col.slow.sources {
 		s.Sources[k] = v
@@ -312,6 +316,9 @@ func (col *Collector) pollLegacy(ctx context.Context, s *Snapshot) {
 		}
 		if dev.Type == "gateway" {
 			gateway = d
+			if up := obj(d, "uplink"); num(up, "speedtest_lastrun") > 0 && num(up, "xput_down") > 0 {
+				col.uplinkTest = &SpeedTest{Time: int64(num(up, "speedtest_lastrun")) * 1000, Down: num(up, "xput_down"), Up: num(up, "xput_up"), Latency: num(up, "speedtest_ping")}
+			}
 			col.gwMAC = dev.MAC
 			s.Gateway.Name = firstOr(dev.Name, s.Gateway.Name)
 			s.Gateway.Model = dev.Model
@@ -347,6 +354,7 @@ func (col *Collector) pollLegacy(ctx context.Context, s *Snapshot) {
 	logShapeOnce.Do(func() { logShape(gateway, lteDev, wanStats, devices, health) })
 
 	netByID := map[string]Network{}
+	netByVLAN := map[int]string{}
 	for _, n := range nets {
 		if p := str(n, "purpose"); p == "wan" || p == "vpn-client" || p == "remote-user-vpn" || p == "site-vpn" {
 			continue
@@ -356,6 +364,9 @@ func (col *Collector) pollLegacy(ctx context.Context, s *Snapshot) {
 			vlan = 1
 		}
 		netByID[str(n, "_id")] = Network{Name: str(n, "name"), VLAN: vlan}
+		if _, ok := netByVLAN[vlan]; !ok {
+			netByVLAN[vlan] = str(n, "name")
+		}
 	}
 
 	counts := map[string]*Network{}
@@ -376,6 +387,9 @@ func (col *Collector) pollLegacy(ctx context.Context, s *Snapshot) {
 		} else {
 			cl.Network = str(c, "network")
 			cl.VLAN = int(num(c, "vlan"))
+		}
+		if cl.Network == "" && cl.VLAN > 0 {
+			cl.Network = netByVLAN[cl.VLAN]
 		}
 		if wired {
 			speed := ""

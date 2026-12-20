@@ -3,6 +3,7 @@ package server
 
 import (
 	"crypto/subtle"
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"net/http"
@@ -53,6 +54,13 @@ func New(cfg config.Config, col *collector.Collector, static fs.FS) http.Handler
 				fl.Flush()
 			}
 		}
+	})
+
+	// Which console endpoints work on this firmware: status and field names only.
+	mux.HandleFunc("GET /api/debug/probe", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		json.NewEncoder(w).Encode(col.Probe(r.Context()))
 	})
 
 	mux.Handle("GET /", http.FileServerFS(static))
