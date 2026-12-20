@@ -12,6 +12,7 @@ import (
 
 	"github.com/westridaz/unifi-dashboard/internal/collector"
 	"github.com/westridaz/unifi-dashboard/internal/config"
+	"github.com/westridaz/unifi-dashboard/internal/notify"
 	"github.com/westridaz/unifi-dashboard/internal/server"
 	"github.com/westridaz/unifi-dashboard/internal/version"
 	"github.com/westridaz/unifi-dashboard/web"
@@ -38,14 +39,24 @@ func main() {
 		go checker.Run(ctx)
 	}
 
+	senders, problems := notify.FromConfig(cfg.Notify)
+	for _, p := range problems {
+		log.Printf("notify: %v", p)
+	}
+	notifier := notify.New(senders, cfg.Notify.Events)
+	if ch := notifier.Channels(); len(ch) > 0 {
+		log.Printf("notify: sending to %v (events: %v, grace %s)", ch, orAll(cfg.Notify.Events), cfg.Notify.Grace)
+	}
+
 	col := collector.New(cfg)
 	col.SetVersion(checker.Info)
+	col.SetNotifier(notifier)
 	done := make(chan struct{})
 	go func() { col.Run(ctx); close(done) }()
 
 	srv := &http.Server{
 		Addr:              cfg.Listen,
-		Handler:           server.New(cfg, col, web.FS()),
+		Handler:           server.New(cfg, col, notifier, web.FS()),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	go func() {
@@ -59,6 +70,13 @@ func main() {
 		log.Fatal(err)
 	}
 	<-done
+}
+
+func orAll(v []string) any {
+	if len(v) == 0 {
+		return "all"
+	}
+	return v
 }
 
 // healthcheck lets the distroless image check itself without curl.

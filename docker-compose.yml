@@ -14,5 +14,18 @@ services:
       - no-new-privileges:true
     cap_drop: [ALL]
 
+  # Optional: Apprise turns one notification into Discord, Signal, Pushover,
+  # Slack, … Set NOTIFY_APPRISE_URL=http://apprise:8000/notify/unifi in .env
+  # and add the URLs under the key "unifi" at http://<host>:8001.
+  # apprise:
+  #   image: caronc/apprise:latest
+  #   container_name: apprise
+  #   restart: unless-stopped
+  #   ports:
+  #     - "8001:8000"
+  #   volumes:
+  #     - apprise:/config
+
 volumes:
   data:
+  # apprise:

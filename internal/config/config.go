@@ -28,6 +28,8 @@ type Config struct {
 	DashUser string // optional basic auth in front of the dashboard
 	DashPass string
 
+	Notify Notify
+
 	Debug       bool   // exposes /api/debug/probe
 	UpdateCheck bool   // ask GitHub for newer releases
 	UpdateRepo  string // owner/name on GitHub
@@ -49,9 +51,29 @@ func Load() (Config, error) {
 		SpeedtestThreshold: envFloat("SPEEDTEST_THRESHOLD_MBPS", 0),
 		DashUser:           env("DASH_USER", ""),
 		DashPass:           env("DASH_PASS", ""),
-		Debug:              envBool("DEBUG", false),
-		UpdateCheck:        envBool("UPDATE_CHECK", true),
-		UpdateRepo:         env("UPDATE_REPO", "westridaz/unifi-dashboard"),
+		Notify: Notify{
+			PublicURL:     env("PUBLIC_URL", ""),
+			Events:        splitList(env("NOTIFY_EVENTS", "")),
+			Grace:         envDur("NOTIFY_GRACE", 60*time.Second),
+			NtfyURL:       env("NOTIFY_NTFY_URL", ""),
+			NtfyToken:     env("NOTIFY_NTFY_TOKEN", ""),
+			TelegramToken: env("NOTIFY_TELEGRAM_TOKEN", ""),
+			TelegramChat:  env("NOTIFY_TELEGRAM_CHAT", ""),
+			SMTPHost:      env("NOTIFY_SMTP_HOST", ""),
+			SMTPPort:      env("NOTIFY_SMTP_PORT", "587"),
+			SMTPUser:      env("NOTIFY_SMTP_USER", ""),
+			SMTPPass:      env("NOTIFY_SMTP_PASS", ""),
+			SMTPFrom:      env("NOTIFY_SMTP_FROM", ""),
+			SMTPTo:        splitList(env("NOTIFY_SMTP_TO", "")),
+			SMTPSecure:    strings.ToLower(env("NOTIFY_SMTP_SECURITY", "starttls")),
+			AppriseURL:    env("NOTIFY_APPRISE_URL", ""),
+			AppriseURLs:   env("NOTIFY_APPRISE_URLS", ""),
+			AppriseTag:    env("NOTIFY_APPRISE_TAG", ""),
+			WebhookURL:    env("NOTIFY_WEBHOOK_URL", ""),
+		},
+		Debug:       envBool("DEBUG", false),
+		UpdateCheck: envBool("UPDATE_CHECK", true),
+		UpdateRepo:  env("UPDATE_REPO", "westridaz/unifi-dashboard"),
 	}
 	if c.Host == "" {
 		return c, fmt.Errorf("UNIFI_HOST is required, e.g. https://192.168.1.1")
@@ -74,6 +96,22 @@ func Load() (Config, error) {
 	return c, nil
 }
 
+// Notify holds the notification channels; each is used when filled in.
+type Notify struct {
+	PublicURL string        // the dashboard's address, linked from messages
+	Events    []string      // which events to send; empty: all
+	Grace     time.Duration // how long down/offline must last before a message
+
+	NtfyURL, NtfyToken             string
+	TelegramToken, TelegramChat    string
+	SMTPHost, SMTPPort, SMTPUser   string
+	SMTPPass, SMTPFrom, SMTPSecure string
+	SMTPTo                         []string
+	AppriseURL, AppriseURLs        string
+	AppriseTag                     string
+	WebhookURL                     string
+}
+
 // Mode says which data sources are in use.
 func (c Config) Mode() string {
 	switch {
@@ -84,6 +122,14 @@ func (c Config) Mode() string {
 	default:
 		return "api-key"
 	}
+}
+
+func splitList(v string) []string {
+	var out []string
+	for _, p := range strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == ' ' || r == ';' }) {
+		out = append(out, p)
+	}
+	return out
 }
 
 func env(k, def string) string {

@@ -68,6 +68,30 @@ Every push to `main` also builds `:main` for trying out changes before a release
 
 Add a proxy host to `http://<host>:8082`. The live updates use server-sent events. The app already sends `X-Accel-Buffering: no`, so NPM passes them through without extra config. Put an Access List on the proxy host, or set `DASH_USER`/`DASH_PASS`, because the dashboard lists every client on your network.
 
+## Notifications
+
+The dashboard can tell you when something changes:
+
+| Event (`NOTIFY_EVENTS`) | When |
+|---|---|
+| `failover` | Traffic switches to the LTE backup, and back (with how long it was on LTE) |
+| `wan` | The main line is down for the grace period (when there's no failover message already) |
+| `lte` | The LTE backup can't reach the internet for 5× the grace period, so a failure of the main line would take you offline |
+| `device` | A UniFi device is offline for the grace period, and when it's back |
+| `threat` | New high-severity IDS/IPS detections, one message per poll |
+| `console` | The dashboard can't read the console for 2× the grace period, and when it can again |
+| `update` | A firmware update for a device, or a new dashboard release (each once) |
+
+Channels, each used when filled in (see [`.env.example`](.env.example)):
+
+- **ntfy:** `NOTIFY_NTFY_URL` is the full topic URL (ntfy.sh or your own server), with an optional access token.
+- **Telegram:** a bot token from @BotFather and the chat id.
+- **E-mail:** any SMTP server, with STARTTLS (587), TLS (465) or none.
+- **Apprise:** an [Apprise API](https://github.com/caronc/apprise-api) server, which turns one message into Discord, Signal, Pushover, Slack and many more. `docker-compose.yml` has it ready to uncomment.
+- **Webhook:** a JSON POST to any URL.
+
+Nothing is sent when the dashboard starts: it first takes stock, then reports changes. Set `PUBLIC_URL` to the dashboard's address so messages link to it. **Traffic & security → Notifications** shows the channels, the last messages with their delivery result, and a **Send test** button.
+
 ## Settings
 
 All settings are environment variables, see [`.env.example`](.env.example).

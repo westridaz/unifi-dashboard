@@ -354,7 +354,8 @@ const views = {
     <section class="card">
       <div class="card-head"><h2>Events</h2></div>
       ${ok('events') ? eventsList(snap.events) : unavailable('events')}
-    </section>`;
+    </section>
+    ${notifyCard()}`;
   },
 };
 
@@ -393,6 +394,42 @@ function lteCard(l) {
       <span class="chip" style="background:${status[1]};color:${status[2]}">${status[0]}</span></div>
     <div class="note" style="margin:-4px 0 14px">${[l.name || l.model, l.mode, l.band && 'band ' + l.band, l.ip].filter((v, i, a) => v && a.findIndex((x) => String(x).toLowerCase() === String(v).toLowerCase()) === i).map(esc).join(' · ')}</div>
     ${metrics ? `<div class="grid g-tiles">${metrics}</div>` : '<div class="muted" style="font-size:13px">The console reports no signal values for this device.</div>'}
+  </section>`;
+}
+
+// ---------- notifications ----------
+let notif = null, notifAt = 0, notifMsg = '';
+async function loadNotify() {
+  try { const r = await fetch('api/notify'); if (r.ok) notif = await r.json(); } catch (e) { /* keep */ }
+  notifAt = Date.now();
+  if (ui.view === 'security') render();
+}
+async function testNotify() {
+  notifMsg = 'Sending…'; render();
+  try {
+    const r = await fetch('api/notify/test', { method: 'POST' });
+    const j = await r.json();
+    notifMsg = r.ok ? `Test sent to ${j.sent.join(', ')}. Delivery results appear below in a few seconds.` : j.error;
+  } catch (e) { notifMsg = 'Could not reach the dashboard.'; }
+  render();
+  setTimeout(loadNotify, 4000);
+}
+function notifyCard() {
+  if (!notif || Date.now() - notifAt > 30e3) { if (Date.now() - notifAt > 5e3) loadNotify(); }
+  if (!notif) return '';
+  const names = { ntfy: 'ntfy', telegram: 'Telegram', email: 'E-mail', apprise: 'Apprise', webhook: 'Webhook' };
+  const ch = notif.channels || [];
+  const sent = (notif.sent || []).slice(0, 10);
+  return `<section class="card">
+    <div class="card-head"><div><h2>Notifications</h2><p class="note" style="margin-top:4px">${ch.length
+      ? `Sending to ${ch.map((c) => esc(names[c] || c)).join(', ')} · ${notif.events && notif.events.length ? 'events: ' + notif.events.map(esc).join(', ') : 'all events'} · down or offline must last ${esc(notif.grace)}`
+      : 'No channel set up yet. Add ntfy, Telegram, e-mail, Apprise or a webhook in <span class="mono">.env</span> (see the README) and restart.'}</p></div>
+      ${ch.length ? '<button type="button" class="btn" id="notify-test">Send test</button>' : ''}</div>
+    ${notifMsg ? `<p class="note" role="status" style="margin:0 0 10px">${esc(notifMsg)}</p>` : ''}
+    ${sent.length ? `<div class="scroll"><table class="t"><thead><tr><th scope="col">Time</th><th scope="col">Message</th><th scope="col">Channel</th><th scope="col" class="r">Result</th></tr></thead><tbody>
+      ${sent.map((m) => `<tr><td class="mono muted" style="white-space:nowrap">${when(new Date(m.time).getTime())}</td><td>${esc(m.title)}</td><td>${esc(names[m.channel] || m.channel)}</td>
+        <td class="r" style="color:${m.error ? '#ff7b72' : 'var(--green)'}">${m.error ? esc(m.error) : 'Delivered'}</td></tr>`).join('')}
+    </tbody></table></div>` : ch.length ? '<div class="muted" style="font-size:13px">Nothing sent since the dashboard started.</div>' : ''}
   </section>`;
 }
 
@@ -488,6 +525,7 @@ $('#view').addEventListener('click', (e) => {
   if (s) { const k = s.dataset.sort; ui.dir = ui.sort === k ? -ui.dir : (k === 'name' || k === 'ip' || k === 'network' ? 1 : -1); ui.sort = k; render(); return; }
   if (e.target.id === 'csv') exportCSV();
   if (e.target.id === 'more-alerts') { ui.alerts += 25; render(); }
+  if (e.target.id === 'notify-test') testNotify();
 });
 
 $('#view').addEventListener('pointermove', (e) => {

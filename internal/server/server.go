@@ -7,14 +7,16 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/westridaz/unifi-dashboard/internal/collector"
 	"github.com/westridaz/unifi-dashboard/internal/config"
+	"github.com/westridaz/unifi-dashboard/internal/notify"
 )
 
-func New(cfg config.Config, col *collector.Collector, static fs.FS) http.Handler {
+func New(cfg config.Config, col *collector.Collector, n *notify.Notifier, static fs.FS) http.Handler {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -55,6 +57,27 @@ func New(cfg config.Config, col *collector.Collector, static fs.FS) http.Handler
 				fl.Flush()
 			}
 		}
+	})
+
+	// Notifications: which channels, what was sent, and a test.
+	mux.HandleFunc("GET /api/notify", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		json.NewEncoder(w).Encode(map[string]any{"channels": n.Channels(), "events": cfg.Notify.Events, "grace": human(cfg.Notify.Grace), "sent": n.Log()})
+	})
+	mux.HandleFunc("POST /api/notify/test", func(w http.ResponseWriter, r *http.Request) {
+		// Same-origin only: a page elsewhere can't make the dashboard send.
+		if o := r.Header.Get("Origin"); o != "" && !strings.HasSuffix(o, "://"+r.Host) {
+			http.Error(w, "cross-origin request refused", http.StatusForbidden)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if err := n.Test(cfg.Notify.PublicURL); err != nil {
+			w.WriteHeader(http.StatusTooManyRequests)
+			json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{"sent": n.Channels()})
 	})
 
 	// Chart data: /api/history?range=1h|24h|7d|30d
@@ -128,4 +151,14 @@ func basicAuth(user, pass string, next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+func human(d time.Duration) string {
+	switch {
+	case d%time.Hour == 0 && d >= time.Hour:
+		return strconv.Itoa(int(d/time.Hour)) + " h"
+	case d%time.Minute == 0 && d >= time.Minute:
+		return strconv.Itoa(int(d/time.Minute)) + " min"
+	}
+	return strconv.Itoa(int(d/time.Second)) + " s"
 }

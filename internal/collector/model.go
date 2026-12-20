@@ -1,6 +1,10 @@
 package collector
 
-import "time"
+import (
+	"time"
+
+	"github.com/westridaz/unifi-dashboard/internal/version"
+)
 
 // Snapshot is everything the UI shows. It is rebuilt on every poll and sent
 // to browsers as JSON.
@@ -10,7 +14,7 @@ type Snapshot struct {
 	Site      string            `json:"site"`
 	Sources   map[string]string `json:"sources"` // section → "ok" or an error
 	Threshold float64           `json:"speedtestThreshold"`
-	Version   any               `json:"version"`
+	Version   version.Info      `json:"version"`
 
 	WAN     WAN     `json:"wan"`
 	Gateway Gateway `json:"gateway"`

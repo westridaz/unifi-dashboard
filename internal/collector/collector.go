@@ -14,6 +14,7 @@ import (
 
 	"github.com/westridaz/unifi-dashboard/internal/config"
 	"github.com/westridaz/unifi-dashboard/internal/history"
+	"github.com/westridaz/unifi-dashboard/internal/notify"
 	"github.com/westridaz/unifi-dashboard/internal/unifi"
 	"github.com/westridaz/unifi-dashboard/internal/version"
 )
@@ -34,6 +35,7 @@ type Collector struct {
 	slow        slowData
 	gwMAC       string
 	versionInfo func() version.Info
+	watch       *watcher
 	uplinkTest  *SpeedTest // last speed test the gateway reports, when no history is available
 	filled      bool       // tried loading history from the console
 }
@@ -55,6 +57,11 @@ func New(cfg config.Config) *Collector {
 		snap: Snapshot{Mode: cfg.Mode(), Site: cfg.Site, Sources: map[string]string{"overview": "starting"}},
 		slow: slowData{sources: map[string]string{}},
 	}
+}
+
+// SetNotifier turns on notifications for changes between polls.
+func (col *Collector) SetNotifier(n *notify.Notifier) {
+	col.watch = newWatcher(n, col.cfg.Notify.Grace, col.cfg.Notify.PublicURL)
 }
 
 // SetVersion gives the collector a source for the running and latest version.
@@ -196,6 +203,8 @@ func (col *Collector) poll(ctx context.Context) {
 		y, m, d := s.UpdatedAt.Date()
 		s.WAN.PeakRx, s.WAN.PeakTx = col.hist.Peak(time.Date(y, m, d, 0, 0, 0, 0, s.UpdatedAt.Location()))
 	}
+
+	col.watch.observe(&s)
 
 	b, _ := json.Marshal(s)
 	col.mu.Lock()
