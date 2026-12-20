@@ -98,7 +98,7 @@ function throughputChart(points) {
 const views = {
   overview() {
     const w = snap.wan, g = snap.gateway, c = snap.counts;
-    const [dn, du] = rate(w.rxBps), [un, uu] = rate(w.txBps);
+    const [dn, du] = w.hasRates ? rate(w.rxBps) : ['–', ''], [un, uu] = w.hasRates ? rate(w.txBps) : ['–', ''];
     const wanOk = w.status === 'ok';
     const hasBytes = snap.clients.some((c) => c.bytes > 0);
     const top = [...snap.clients].sort((a, b) => hasBytes ? b.bytes - a.bytes : b.uptime - a.uptime).slice(0, 5);
@@ -110,8 +110,8 @@ const views = {
     <section aria-label="Key figures" class="grid g-tiles">
       ${tile(esc(w.isp || 'Internet'), `<div style="display:flex;align-items:center;gap:8px;margin-top:8px"><span class="dot ${wanOk ? 'dot-green' : w.status === 'down' ? 'dot-red' : 'dot-grey'}" style="width:10px;height:10px"></span><span style="font-size:22px;font-weight:700">${wanOk ? 'Online' : w.status === 'down' ? 'Down' : 'Unknown'}</span></div>`,
         `${w.ipv6 ? 'IPv4 + IPv6' : 'IPv4'}${w.uptime ? ' · up ' + dur(w.uptime) : ''}`)}
-      ${tile('Download now', `<div class="big" style="color:var(--accent)">${dn} <small>${du}</small></div>`, `Peak today ${rateStr(w.peakRx)}`)}
-      ${tile('Upload now', `<div class="big" style="color:var(--amber)">${un} <small>${uu}</small></div>`, `Peak today ${rateStr(w.peakTx)}`)}
+      ${tile('Download now', `<div class="big" style="color:var(--accent)">${dn} <small>${du}</small></div>`, w.hasRates ? `Peak today ${rateStr(w.peakRx)}` : 'Not reported by the console')}
+      ${tile('Upload now', `<div class="big" style="color:var(--amber)">${un} <small>${uu}</small></div>`, w.hasRates ? `Peak today ${rateStr(w.peakTx)}` : 'Not reported by the console')}
       ${tile('Latency', `<div class="big">${w.latency >= 0 ? Math.round(w.latency) : '–'} <small>ms</small></div>`, w.drops ? `${w.drops} drops` : 'To the internet')}
       ${tile('Clients online', `<div class="big">${c.clients}</div>`, `${c.wifi} Wi-Fi · ${c.wired} wired`)}
     </section>

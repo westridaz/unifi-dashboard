@@ -33,3 +33,16 @@ func TestRecordTrimsAndPeaks(t *testing.T) {
 		t.Fatalf("peaks %v/%v", c.peakRx, c.peakTx)
 	}
 }
+
+func TestIsGatewayModel(t *testing.T) {
+	for _, m := range []string{"UDM SE", "UDMPROSE", "UDM-Pro", "UCG-Ultra", "UXG-Lite", "UDR"} {
+		if !isGatewayModel(m) {
+			t.Errorf("%q should be a gateway", m)
+		}
+	}
+	for _, m := range []string{"U6-Pro", "USW-Pro-24-PoE", "U7 Pro", "USW Flex Mini"} {
+		if isGatewayModel(m) {
+			t.Errorf("%q should not be a gateway", m)
+		}
+	}
+}

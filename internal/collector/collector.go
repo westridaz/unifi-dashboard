@@ -638,6 +638,9 @@ func (col *Collector) pollIntegration(ctx context.Context, s *Snapshot) {
 			Version: d.FirmwareVersion, Online: d.State == "ONLINE",
 			Uptime: int64(st.UptimeSec), CPU: st.CPU, Mem: st.Mem, Type: "other",
 		}
+		if isGatewayModel(d.Model) || (d.IP != "" && strings.Contains(col.cfg.Host, "//"+d.IP)) {
+			dev.Type = "gateway"
+		}
 		for _, f := range d.Features {
 			switch f {
 			case "gateway":
@@ -754,6 +757,18 @@ func sortDevices(ds []Device) {
 		}
 		return ds[i].Name < ds[j].Name
 	})
+}
+
+// isGatewayModel recognises consoles and gateways by model name, for when
+// the Integration API doesn't list a "gateway" feature.
+func isGatewayModel(m string) bool {
+	m = strings.ToUpper(strings.NewReplacer(" ", "", "-", "").Replace(m))
+	for _, p := range []string{"UDM", "UDR", "UCG", "UXG", "USG", "UDW", "UX", "EFG", "DREAM", "CLOUDGATEWAY", "GATEWAY"} {
+		if strings.HasPrefix(m, p) {
+			return true
+		}
+	}
+	return false
 }
 
 func eventCategory(key string) string {

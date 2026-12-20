@@ -32,9 +32,12 @@ type Client struct {
 	pass   string
 	hc     *http.Client
 
-	mu       sync.Mutex
-	csrf     string
-	loggedIn bool
+	mu        sync.Mutex
+	csrf      string
+	loggedIn  bool
+	nextLogin time.Time // no login attempts before this (after a failure)
+	failures  int
+	lastErr   error
 }
 
 func New(host, site, apiKey, user, pass string, verifyTLS bool) *Client {
@@ -52,7 +55,30 @@ func (c *Client) HasUser() bool { return c.user != "" }
 
 // ---------- legacy controller API (session) ----------
 
+// login signs in, but backs off after failures: UniFi OS locks an account
+// for a while after repeated failed logins, and retrying every poll keeps
+// that lock in place.
 func (c *Client) login(ctx context.Context) error {
+	if time.Now().Before(c.nextLogin) {
+		return fmt.Errorf("%w; next try at %s", c.lastErr, c.nextLogin.Format("15:04"))
+	}
+	err := c.doLogin(ctx)
+	if err == nil {
+		c.failures, c.lastErr = 0, nil
+		return nil
+	}
+	c.failures++
+	wait := time.Duration(1<<min(c.failures-1, 4)) * time.Minute // 1, 2, 4, 8, 16 min
+	if errors.Is(err, errRateLimited) && wait < 10*time.Minute {
+		wait = 10 * time.Minute
+	}
+	c.lastErr, c.nextLogin = err, time.Now().Add(wait)
+	return fmt.Errorf("%w; next try at %s", err, c.nextLogin.Format("15:04"))
+}
+
+var errRateLimited = errors.New("login: rate-limited by the console (too many failed logins)")
+
+func (c *Client) doLogin(ctx context.Context) error {
 	body, _ := json.Marshal(map[string]any{"username": c.user, "password": c.pass, "rememberMe": true})
 	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, c.host+"/api/auth/login", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
@@ -63,10 +89,10 @@ func (c *Client) login(ctx context.Context) error {
 	defer resp.Body.Close()
 	io.Copy(io.Discard, resp.Body)
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return fmt.Errorf("login: wrong username or password (HTTP %d)", resp.StatusCode)
+		return fmt.Errorf("login: wrong username or password, or two-factor is on for this account (HTTP %d)", resp.StatusCode)
 	}
 	if resp.StatusCode == http.StatusTooManyRequests {
-		return fmt.Errorf("login: rate-limited by the console, waiting")
+		return errRateLimited
 	}
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("login: HTTP %d", resp.StatusCode)
