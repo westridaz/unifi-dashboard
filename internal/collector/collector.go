@@ -36,6 +36,8 @@ type Collector struct {
 	siteID   string // Integration API site id
 	lastSlow time.Time
 	slow     slowData
+	gwMAC    string
+	filled   bool // tried loading history from the console
 }
 
 type slowData struct {
@@ -80,9 +82,6 @@ func (col *Collector) Subscribe() (chan []byte, func()) {
 
 func (col *Collector) Run(ctx context.Context) {
 	col.loadHistory()
-	if col.c.HasUser() && (len(col.history) == 0 || time.Unix(col.history[0].T, 0).After(time.Now().Add(-time.Hour))) {
-		col.prefillHistory(ctx)
-	}
 	today := time.Now().YearDay()
 	col.peakDay = today
 	for _, p := range col.history {
@@ -137,6 +136,12 @@ func (col *Collector) poll(ctx context.Context) {
 			if fb.Sources["overview"] == "ok" {
 				s = fb
 				s.Sources["user"] = "read-only user failed, using the API key: " + userErr
+			}
+		}
+		if !col.filled && s.Sources["overview"] == "ok" {
+			col.filled = true
+			if len(col.history) == 0 || time.Unix(col.history[0].T, 0).After(time.Now().Add(-time.Hour)) {
+				col.prefillHistory(ctx)
 			}
 		}
 		if time.Since(col.lastSlow) >= col.cfg.SlowInterval {
@@ -290,6 +295,7 @@ func (col *Collector) pollLegacy(ctx context.Context, s *Snapshot) {
 		}
 		dev.PoEBudget = num(d, "total_max_power")
 		if dev.Type == "gateway" {
+			col.gwMAC = dev.MAC
 			s.Gateway.Name = firstOr(dev.Name, s.Gateway.Name)
 			s.Gateway.Model = dev.Model
 			s.Gateway.Uptime = dev.Uptime
@@ -575,13 +581,39 @@ func (col *Collector) events(ctx context.Context, now time.Time) ([]Event, error
 // 5-minute reports, so the chart isn't empty after a restart.
 func (col *Collector) prefillHistory(ctx context.Context) {
 	now := time.Now()
-	data, err := col.c.Legacy(ctx, "stat/report/5minutes.gw", map[string]any{
-		"attrs": []string{"time", "wan-rx_bytes", "wan-tx_bytes"},
-		"start": now.Add(-historyWindow).UnixMilli(), "end": now.UnixMilli(),
-	})
-	if err != nil {
-		log.Printf("history prefill skipped: %v", err)
-		return
+	body := func(attrs ...string) map[string]any {
+		return map[string]any{"attrs": append([]string{"time"}, attrs...), "start": now.Add(-historyWindow).UnixMilli(), "end": now.UnixMilli()}
+	}
+	// Console versions differ in which report holds WAN bytes; try each.
+	tries := []struct {
+		path string
+		body map[string]any
+	}{
+		{"stat/report/5minutes.site", body("wan-rx_bytes", "wan-tx_bytes")},
+		{"stat/report/5minutes.gw", body("wan-rx_bytes", "wan-tx_bytes")},
+	}
+	if col.gwMAC != "" {
+		b := body("wan-rx_bytes", "wan-tx_bytes")
+		b["mac"] = col.gwMAC
+		tries = append(tries, struct {
+			path string
+			body map[string]any
+		}{"stat/report/5minutes.gw", b})
+	}
+	var data []map[string]any
+	for _, t := range tries {
+		d, err := col.c.Legacy(ctx, t.path, t.body)
+		n := 0
+		for _, row := range d {
+			if num(row, "wan-rx_bytes") > 0 {
+				n++
+			}
+		}
+		log.Printf("history: %s → %d rows, %d with WAN bytes (err: %v)", t.path, len(d), n, err)
+		if n > 0 {
+			data = d
+			break
+		}
 	}
 	// Keep what was recorded live; add the console's 5-minute points before it.
 	first := int64(math.MaxInt64)
