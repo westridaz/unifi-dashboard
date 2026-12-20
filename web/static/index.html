@@ -1,31 +1,78 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#67b279">
 <title>UniFi dashboard</title>
-<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<script>
+  // Theme before first paint, as in aa: auto = light 07:00–19:00, dark otherwise.
+  (function () {
+    var p = 'auto';
+    try { p = localStorage.getItem('theme') || 'auto'; } catch (e) {}
+    var h = new Date().getHours();
+    document.documentElement.setAttribute('data-theme', p === 'auto' ? (h >= 7 && h < 19 ? 'light' : 'dark') : p);
+  })();
+</script>
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
-<div class="shell">
-  <nav class="nav" aria-label="Main">
+<div class="layout" id="layout">
+  <header class="mobile-topbar">
+    <button class="hamburger" id="nav-toggle" type="button" aria-label="Menu" aria-expanded="false" aria-controls="sidebar">
+      <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+    </button>
+    <img src="icon.svg" class="brand-icon" alt="">
+    <span style="font-weight:700">UniFi dashboard</span>
+    <div class="seg theme-switch" role="group" aria-label="Theme"></div>
+  </header>
+  <div class="nav-overlay" id="nav-overlay"></div>
+
+  <aside class="sidebar" id="sidebar">
     <div class="brand">
-      <div class="logo"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#0d1117" stroke-width="2.5"><path d="M5 12a7 7 0 0 1 14 0M8.5 12a3.5 3.5 0 0 1 7 0"/><circle cx="12" cy="16" r="1.5" fill="#0d1117"/></svg></div>
-      <div><div class="brand-name">UniFi dashboard</div><div class="brand-sub" id="brand-sub">Connecting…</div></div>
+      <img src="icon.svg" class="brand-icon" alt="">
+      <div class="brand-text">
+        <span class="brand-name">UniFi dashboard</span>
+        <span class="brand-sub" id="brand-sub">Network monitor</span>
+      </div>
+      <button class="icon-btn collapse-btn" id="collapse" type="button" aria-label="Collapse menu" title="Collapse menu">
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
+      </button>
     </div>
-    <a href="#/overview" data-view="overview"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>Overview</a>
-    <a href="#/clients" data-view="clients"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>Clients</a>
-    <a href="#/devices" data-view="devices"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="14" width="20" height="7" rx="1"/><path d="M6 17.5h.01M10 17.5h.01M12 3v7M8 6l4-3 4 3"/></svg>Devices</a>
-    <a href="#/security" data-view="security"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/></svg>Traffic &amp; security</a>
-    <div class="status" id="status" aria-live="polite">
-      <div class="status-line"><span class="dot dot-grey" id="status-dot"></span><span id="status-text">Connecting</span></div>
-      <div id="status-mode"></div>
-      <div id="status-age"></div>
-      <div id="status-version" class="mono" style="margin-top:6px;font-size:11px"></div>
+    <nav class="nav" aria-label="Main">
+      <a href="#/overview" data-view="overview" title="Overview"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg><span class="nav-label">Overview</span></a>
+      <a href="#/clients" data-view="clients" title="Clients"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg><span class="nav-label">Clients</span></a>
+      <a href="#/devices" data-view="devices" title="Devices"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><line x1="6" y1="6.5" x2="6.01" y2="6.5"/><line x1="6" y1="17.5" x2="6.01" y2="17.5"/></svg><span class="nav-label">Devices</span></a>
+      <a href="#/security" data-view="security" title="Traffic &amp; security"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg><span class="nav-label">Traffic &amp; security</span></a>
+    </nav>
+    <div class="sidebar-footer">
+      <div class="status-card" id="status" aria-live="polite">
+        <span class="dot dot-grey" id="status-dot" style="margin-top:6px"></span>
+        <div class="status-text">
+          <div class="status-line" id="status-text">Connecting</div>
+          <div id="status-mode"></div>
+          <div id="status-age"></div>
+          <div id="status-version" class="mono" style="margin-top:4px;font-size:11.5px"></div>
+        </div>
+      </div>
     </div>
-  </nav>
-  <main id="view" tabindex="-1"><p class="muted">Loading…</p></main>
+  </aside>
+
+  <div class="main">
+    <header class="shell-top">
+      <nav class="crumbs" aria-label="Breadcrumb">
+        <span class="crumb-root">UniFi dashboard</span>
+        <svg class="crumb-sep" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="6 9 12 15 18 9"/></svg>
+        <span class="crumb-current" id="crumb">Overview</span>
+      </nav>
+      <div class="shell-tools">
+        <a class="status-pill" id="pill" href="#/overview"><span class="status-dot" aria-hidden="true"></span><span id="pill-text">Connecting</span></a>
+        <div class="seg theme-switch" role="group" aria-label="Theme"></div>
+      </div>
+    </header>
+    <main id="view" tabindex="-1"><p class="muted">Loading…</p></main>
+  </div>
 </div>
 <script src="app.js"></script>
 </body>

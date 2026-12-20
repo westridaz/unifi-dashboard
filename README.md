@@ -139,4 +139,4 @@ Pushes to `main` run vet and tests, then build `:main`. Tags `vX.Y.Z` build the 
 ## Notes
 
 - Field names on the older controller API shift between Network versions. Every section reports its own status, so if one endpoint changes, only that card says "Not available" and the rest keeps working.
-- Inter and JetBrains Mono are bundled (SIL Open Font License, see `web/static/fonts`), so the page loads nothing from outside your network.
+- The look follows AdGuard Admin (aa): the same colours, light and dark theme (Automatic switches by the clock, 07:00–19:00 light), sidebar, cards and badges, so the tools read as one suite. It uses the system font and loads nothing from outside your network.
