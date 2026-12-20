@@ -34,6 +34,7 @@ type Collector struct {
 	lastSlow    time.Time
 	slow        slowData
 	gwMAC       string
+	counters    map[string]counter // port byte counters from the last poll
 	versionInfo func() version.Info
 	watch       *watcher
 	uplinkTest  *SpeedTest // last speed test the gateway reports, when no history is available
@@ -57,6 +58,25 @@ func New(cfg config.Config) *Collector {
 		snap: Snapshot{Mode: cfg.Mode(), Site: cfg.Site, Sources: map[string]string{"overview": "starting"}},
 		slow: slowData{sources: map[string]string{}},
 	}
+}
+
+type counter struct {
+	t      time.Time
+	rx, tx float64
+}
+
+// counterRate turns byte counters into bits per second since the last poll.
+func (col *Collector) counterRate(key string, now time.Time, rx, tx float64) (float64, float64) {
+	if col.counters == nil {
+		col.counters = map[string]counter{}
+	}
+	prev, ok := col.counters[key]
+	col.counters[key] = counter{t: now, rx: rx, tx: tx}
+	dt := now.Sub(prev.t).Seconds()
+	if !ok || dt <= 0 || rx < prev.rx || tx < prev.tx { // first look, or the counter reset
+		return 0, 0
+	}
+	return (rx - prev.rx) * 8 / dt, (tx - prev.tx) * 8 / dt
 }
 
 // SetNotifier turns on notifications for changes between polls.
@@ -221,6 +241,7 @@ func (col *Collector) poll(ctx context.Context) {
 // ---------- legacy API (local user) ----------
 
 func (col *Collector) pollLegacy(ctx context.Context, s *Snapshot) {
+	now := s.UpdatedAt
 	var wg sync.WaitGroup
 	var health, devices, clients, nets, known []map[string]any
 	var eh, ed, ec, en error
@@ -303,6 +324,11 @@ func (col *Collector) pollLegacy(ctx context.Context, s *Snapshot) {
 				RxBps:  num(p, "rx_bytes-r") * 8, TxBps: num(p, "tx_bytes-r") * 8,
 				Errors:  num(p, "rx_errors") + num(p, "tx_errors"),
 				Dropped: num(p, "rx_dropped") + num(p, "tx_dropped"),
+			}
+			// Some switches (the Lite and Flex models among them) report only
+			// byte counters, not rates: work the rate out between two polls.
+			if !has(p, "rx_bytes-r") && has(p, "rx_bytes") {
+				port.RxBps, port.TxBps = col.counterRate(str(d, "mac")+"#"+itoa(port.Idx), now, num(p, "rx_bytes"), num(p, "tx_bytes"))
 			}
 			if boolean(p, "poe_enable") || str(p, "poe_mode") == "auto" {
 				port.PoE = num(p, "poe_power")

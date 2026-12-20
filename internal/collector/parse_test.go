@@ -2,6 +2,7 @@ package collector
 
 import (
 	"testing"
+	"time"
 )
 
 func TestNum(t *testing.T) {
@@ -90,5 +91,19 @@ func TestThreatLabel(t *testing.T) {
 	d := map[string]any{"title_raw": "Threat Detected", "subcategory": "SECURITY_INTRUSION_PREVENTION"}
 	if got := threatLabel(d); got != "Threat detected · Intrusion prevention" {
 		t.Fatalf("got %q", got)
+	}
+}
+
+func TestCounterRate(t *testing.T) {
+	c := &Collector{}
+	t0 := time.Unix(1000, 0)
+	if rx, tx := c.counterRate("sw#1", t0, 1000, 500); rx != 0 || tx != 0 {
+		t.Fatal("first look must give 0")
+	}
+	if rx, tx := c.counterRate("sw#1", t0.Add(10*time.Second), 11000, 1750); rx != 8000 || tx != 1000 {
+		t.Fatalf("rate %v %v", rx, tx)
+	}
+	if rx, _ := c.counterRate("sw#1", t0.Add(20*time.Second), 10, 10); rx != 0 {
+		t.Fatal("a counter reset must not give a negative or huge rate")
 	}
 }
