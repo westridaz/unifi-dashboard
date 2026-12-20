@@ -336,7 +336,7 @@ func (col *Collector) pollLegacy(ctx context.Context, s *Snapshot) {
 	}
 	sortDevices(s.Devices)
 	s.WAN.Links, s.WAN.LTE = wanLinks(gateway, lteDev, wanStats, s.WAN)
-	logShapeOnce.Do(func() { logShape(gateway, lteDev, wanStats) })
+	logShapeOnce.Do(func() { logShape(gateway, lteDev, wanStats, devices, health) })
 
 	netByID := map[string]Network{}
 	for _, n := range nets {
@@ -903,6 +903,7 @@ func hasPrefixKey(m map[string]any, prefix string) bool {
 // differ between UniFi OS versions, so several are tried for each value.
 func wanLinks(gw, lte map[string]any, stats map[string]map[string]any, w WAN) ([]Link, *LTE) {
 	var links []Link
+	used := map[string]bool{}
 	activeIf := ""
 	if gw != nil {
 		activeIf = str(obj(gw, "uplink"), "ifname", "name", "comment")
@@ -927,10 +928,19 @@ func wanLinks(gw, lte map[string]any, stats map[string]map[string]any, w WAN) ([
 		}
 		ifn := str(wm, "ifname", "name")
 		l.Active = boolean(wm, "is_uplink") || (activeIf != "" && (activeIf == ifn || strings.EqualFold(activeIf, name)))
+		if has(wm, "latency") {
+			l.Latency = num(wm, "latency")
+		}
+		if has(wm, "availability") {
+			l.Availability = num(wm, "availability")
+		}
 		if st, ok := stats[strings.ToUpper(name)]; ok {
-			l.Latency, l.Availability = num(st, "latency_average"), num(st, "availability")
-			if !has(st, "availability") {
-				l.Availability = -1
+			used[strings.ToUpper(name)] = true
+			if has(st, "latency_average") {
+				l.Latency = num(st, "latency_average")
+			}
+			if has(st, "availability") {
+				l.Availability = num(st, "availability")
 			}
 		}
 		links = append(links, l)
@@ -940,6 +950,45 @@ func wanLinks(gw, lte map[string]any, stats map[string]map[string]any, w WAN) ([
 	}
 	if len(links) == 1 && w.ISP != "" && links[0].ISP == "" {
 		links[0].ISP = w.ISP
+	}
+	// Connections the console only reports in uptime_stats, such as the
+	// UniFi LTE Backup ("WAN_LTE_FAILOVER").
+	if _, ok := stats["WAN"]; ok && len(links) > 0 {
+		used["WAN"] = true
+	}
+	var extra []string
+	for name := range stats {
+		if !used[name] {
+			extra = append(extra, name)
+		}
+	}
+	sort.Strings(extra)
+	for _, name := range extra {
+		st := stats[name]
+		l := Link{Name: linkName(name), Kind: "ethernet", Latency: -1, Availability: -1}
+		if strings.Contains(name, "LTE") || strings.Contains(name, "5G") {
+			l.Kind = "lte"
+		}
+		if has(st, "latency_average") {
+			l.Latency = num(st, "latency_average")
+		}
+		if has(st, "availability") {
+			l.Availability = num(st, "availability")
+		}
+		// A failover link is monitored while on standby: it counts as up
+		// when the console recently reached the internet over it.
+		l.Up = l.Availability > 0 || l.Latency > 0
+		l.Active = boolean(st, "active") || boolean(st, "is_active")
+		merged := false
+		for i := range links { // same LTE line already known from wanN: just add its stats
+			if links[i].Kind == "lte" && l.Kind == "lte" && links[i].Latency < 0 {
+				links[i].Latency, links[i].Availability = l.Latency, l.Availability
+				merged = true
+			}
+		}
+		if !merged {
+			links = append(links, l)
+		}
 	}
 	// A WAN with an internet uplink set to "WAN" that is up, while none is
 	// marked active: the first one that is up carries the traffic.
@@ -1013,9 +1062,46 @@ func wanLinks(gw, lte map[string]any, stats map[string]map[string]any, w WAN) ([
 	return links, info
 }
 
+// linkName turns "WAN_LTE_FAILOVER" into "LTE failover", "WAN2" stays.
+func linkName(k string) string {
+	if !strings.Contains(k, "_") {
+		return k
+	}
+	n := humanize(strings.TrimPrefix(k, "WAN_"))
+	for _, a := range []string{"Lte", "lte", "5g", "Wan", "wan"} {
+		n = strings.ReplaceAll(n, a, strings.ToUpper(a))
+	}
+	return n
+}
+
 // logShape prints which fields the console uses for WANs and LTE, once,
 // so unfamiliar firmware can be supported from a log line.
-func logShape(gw, lte map[string]any, stats map[string]map[string]any) {
+func logShape(gw, lte map[string]any, stats map[string]map[string]any, devices, health []map[string]any) {
+	var ds []string
+	for _, d := range devices {
+		ds = append(ds, str(d, "type")+"/"+str(d, "model"))
+	}
+	log.Printf("shape: devices %s", strings.Join(ds, " "))
+	for _, h := range health {
+		var lteKeys []string
+		for k := range h {
+			if strings.Contains(strings.ToLower(k), "lte") || strings.Contains(strings.ToLower(k), "failover") || strings.Contains(strings.ToLower(k), "wan2") {
+				lteKeys = append(lteKeys, k)
+			}
+		}
+		sort.Strings(lteKeys)
+		log.Printf("shape: health %s (lte/failover fields: %s)", str(h, "subsystem"), strings.Join(lteKeys, ","))
+	}
+	if gw != nil {
+		var lk []string
+		for k := range gw {
+			if strings.Contains(strings.ToLower(k), "lte") || strings.Contains(strings.ToLower(k), "failover") {
+				lk = append(lk, k)
+			}
+		}
+		sort.Strings(lk)
+		log.Printf("shape: gateway lte/failover fields: %s", strings.Join(lk, ","))
+	}
 	keys := func(m map[string]any, filter func(string) bool) string {
 		var ks []string
 		for k := range m {
@@ -1041,6 +1127,9 @@ func logShape(gw, lte map[string]any, stats map[string]map[string]any) {
 	}
 	sort.Strings(st)
 	log.Printf("shape: uptime_stats for %s", strings.Join(st, ","))
+	for name, m := range stats {
+		log.Printf("shape: uptime_stats[%s] = %v", name, m)
+	}
 	if lte != nil {
 		log.Printf("shape: LTE device type=%s model=%s fields %s", str(lte, "type"), str(lte, "model"), keys(lte, func(k string) bool { return strings.HasPrefix(k, "lte") || k == "uplink" }))
 	} else {

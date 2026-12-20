@@ -60,3 +60,24 @@ func TestSystemLogMessage(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestLinkName(t *testing.T) {
+	if got := linkName("WAN_LTE_FAILOVER"); got != "LTE failover" {
+		t.Fatalf("got %q", got)
+	}
+	if got := linkName("WAN2"); got != "WAN2" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestFailoverOnlyInUptimeStats(t *testing.T) {
+	gw := map[string]any{"wan1": map[string]any{"up": true, "ip": "1.2.3.4", "is_uplink": true, "latency": 4.0}}
+	stats := map[string]map[string]any{"WAN": {"availability": 100.0}, "WAN_LTE_FAILOVER": {"availability": 100.0, "latency_average": 40.0}}
+	links, lte := wanLinks(gw, nil, stats, WAN{ISP: "KPN"})
+	if lte != nil || len(links) != 2 {
+		t.Fatalf("links %+v", links)
+	}
+	if !links[0].Active || links[0].ISP != "KPN" || links[1].Name != "LTE failover" || links[1].Kind != "lte" || links[1].Active || !links[1].Up {
+		t.Fatalf("links %+v", links)
+	}
+}

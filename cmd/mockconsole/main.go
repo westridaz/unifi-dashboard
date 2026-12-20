@@ -93,7 +93,7 @@ func health() []M {
 	return []M{
 		{"subsystem": "wan", "status": "ok", "wan_ip": "203.0.113.7", "isp_name": "Example ISP", "rx_bytes-r": wave(45e6, 25e6), "tx_bytes-r": wave(4e6, 2e6),
 			"gw_system-stats": M{"cpu": "17.8", "mem": "61.2", "uptime": "1051200"}, "gw_name": "Dream Machine SE", "gw_version": "4.3.6",
-			"uptime_stats": M{"WAN": M{"availability": 100.0, "latency_average": 9}, "WAN2": M{"availability": 99.2, "latency_average": 38}}},
+			"uptime_stats": M{"WAN": M{"availability": 100.0, "latency_average": 9}, "WAN_LTE_FAILOVER": M{"availability": 100.0, "latency_average": 41}}},
 		{"subsystem": "www", "status": "ok", "latency": 9, "drops": 0},
 		{"subsystem": "wlan", "num_user": 31}, {"subsystem": "lan", "num_user": 16},
 	}
