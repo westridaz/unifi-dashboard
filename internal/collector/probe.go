@@ -106,7 +106,11 @@ func (col *Collector) Probe(ctx context.Context) []ProbeResult {
 				seen[str(d, "category")+" / "+str(d, "key")]++
 				if !shown && strings.Contains(strings.ToUpper(str(d, "key")), "THREAT") {
 					shown = true
-					f := append(fieldNames(d), "message_raw="+str(d, "message_raw"), "title_raw="+str(d, "title_raw"), "severity="+str(d, "severity"))
+					f := append(fieldNames(d), "message_raw="+str(d, "message_raw"), "title_raw="+str(d, "title_raw"), "severity="+str(d, "severity"),
+						"event="+str(d, "event"), "subcategory="+str(d, "subcategory"), "type="+str(d, "type"), "status="+str(d, "status"))
+					if t, ok := d["target"].(string); ok {
+						f = append(f, "target(kind)="+strings.SplitN(t, ":", 2)[0])
+					}
 					out = append(out, ProbeResult{Path: "threat entry shape", Status: "info", Fields: f})
 				}
 			}
@@ -118,6 +122,31 @@ func (col *Collector) Probe(ctx context.Context) []ProbeResult {
 			out = append(out, ProbeResult{Path: "system-log/all categories", Status: "info", Rows: len(page.Data), Fields: ks})
 		}
 	}
+	// Does v2/traffic honour the time range, and in which unit?
+	total := func(q string) string {
+		raw, err := col.c.V2(ctx, q, nil)
+		if err != nil {
+			return shortErr(err)
+		}
+		var b map[string]any
+		if json.Unmarshal(raw, &b) != nil {
+			return "not JSON"
+		}
+		sum := 0.0
+		for _, a := range list(b, "total_usage_by_app") {
+			sum += num(a, "total_bytes")
+		}
+		return strconv.FormatFloat(sum/1e9, 'f', 1, 64) + " GB"
+	}
+	ms := func(d time.Duration) string { return strconv.FormatInt(now.Add(-d).UnixMilli(), 10) }
+	sec := func(d time.Duration) string { return strconv.FormatInt(now.Add(-d).Unix(), 10) }
+	out = append(out, ProbeResult{Path: "traffic totals", Status: "info", Fields: []string{
+		"1h ms=" + total("traffic?start="+ms(time.Hour)+"&end="+ms(0)+"&includeUnidentified=true"),
+		"24h ms=" + total("traffic?start="+ms(24*time.Hour)+"&end="+ms(0)+"&includeUnidentified=true"),
+		"7d ms=" + total("traffic?start="+ms(7*24*time.Hour)+"&end="+ms(0)+"&includeUnidentified=true"),
+		"24h sec=" + total("traffic?start="+sec(24*time.Hour)+"&end="+sec(0)+"&includeUnidentified=true"),
+		"no range=" + total("traffic?includeUnidentified=true"),
+	}})
 	return out
 }
 
