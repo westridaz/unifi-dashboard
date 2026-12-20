@@ -52,6 +52,7 @@ type slowData struct {
 	apps    []App
 	tests   []SpeedTest
 	blocks  *Blocks
+	dns     *DNS
 	sources map[string]string
 }
 
@@ -265,6 +266,12 @@ func (col *Collector) poll(ctx context.Context) {
 		s.SpeedTests = col.slow.tests
 	}
 	s.Blocks = col.slow.blocks
+	if d := col.slow.dns; d != nil {
+		cp := *d
+		cp.Clients = append([]DNSPeer(nil), d.Clients...)
+		matchDNSClients(&cp, s.Clients)
+		s.DNS = &cp
+	}
 	if len(s.SpeedTests) == 0 && col.uplinkTest != nil {
 		s.SpeedTests = []SpeedTest{*col.uplinkTest}
 	}
@@ -788,6 +795,16 @@ func (col *Collector) pollSlow(ctx context.Context) {
 		b := col.blocks(now)
 		col.slow.blocks = &b
 		set("blocks", "ok")
+	}
+
+	// AdGuard Home / aa, when configured.
+	if col.cfg.AdGuardURL != "" {
+		if d, err := col.pollAdGuard(ctx); err != nil {
+			set("dns", status(err))
+		} else {
+			col.slow.dns = d
+			set("dns", "ok")
+		}
 	}
 
 	// IPS mode from the site settings (read-only).

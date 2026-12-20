@@ -159,6 +159,18 @@ func metrics(col *collector.Collector, withClients bool) http.HandlerFunc {
 			m.help("unifi_threats_7d", "gauge", "IDS/IPS detections in the last 7 days.")
 			m.val("unifi_threats_7d", float64(s.Threats.Count7d))
 		}
+		if d := s.DNS; d != nil {
+			m.help("unifi_dns_queries", "gauge", "DNS queries in AdGuard's statistics period.")
+			m.val("unifi_dns_queries", d.Queries)
+			m.help("unifi_dns_blocked", "gauge", "DNS queries AdGuard blocked in its statistics period.")
+			m.val("unifi_dns_blocked", d.Blocked)
+			m.help("unifi_dns_processing_seconds", "gauge", "Average DNS processing time.")
+			m.val("unifi_dns_processing_seconds", d.AvgMs/1000)
+			m.help("unifi_dns_client_queries", "gauge", "DNS queries per top client in AdGuard's statistics period.")
+			for _, c := range d.Clients {
+				m.val("unifi_dns_client_queries", c.Queries, "ip", c.IP, "name", c.Name)
+			}
+		}
 		if b := s.Blocks; b != nil {
 			m.help("unifi_firewall_blocks_24h", "gauge", "Firewall blocks in the last 24 hours.")
 			m.val("unifi_firewall_blocks_24h", float64(b.Total))

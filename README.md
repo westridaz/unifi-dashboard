@@ -94,9 +94,20 @@ Channels, each used when filled in (see [`.env.example`](.env.example)):
 
 Nothing is sent when the dashboard starts: it first takes stock, then reports changes. Set `PUBLIC_URL` to the dashboard's address so messages link to it. **Traffic & security → Notifications** shows the channels, the last messages with their delivery result, and a **Send test** button.
 
+## AdGuard Home
+
+Set `ADGUARD_URL` to show DNS on **Traffic & security**: queries, blocked share, average time, the busiest clients (named after your UniFi clients by IP, and linked) and the most queried and blocked domains. Each client page also shows its DNS queries.
+
+It reads `/control/stats`, so point it at either:
+
+- **AdGuard Admin (aa)**, for your whole fleet in one: `ADGUARD_URL=https://aa.example.lan`, with an aa user (a viewer is enough). This uses aa's AdGuard-compatible API (`HA_COMPAT_ENABLED`, on by default).
+- **One AdGuard Home**: `ADGUARD_URL=http://10.0.0.53:3000`, with its web login.
+
+Clients only show up by name when AdGuard sees their real IP, so not behind a DNS forwarder on the gateway.
+
 ## Prometheus and Grafana
 
-`/metrics` gives everything in the Prometheus text format: WAN and each internet connection (up, active, latency, rates), LTE signal (RSRP, RSRQ, RSSI, SINR), gateway CPU/memory/temperature, clients per network with their traffic, every device (up, CPU, memory, uptime, clients, update available), every switch port (link, speed, traffic, PoE, errors), every radio (utilisation, clients), threats, firewall blocks and the last speed test. Add `METRICS_CLIENTS=true` for one series per client (traffic and signal); that's many series on a big network, so it's off by default.
+`/metrics` gives everything in the Prometheus text format: WAN and each internet connection (up, active, latency, rates), LTE signal (RSRP, RSRQ, RSSI, SINR), gateway CPU/memory/temperature, clients per network with their traffic, every device (up, CPU, memory, uptime, clients, update available), every switch port (link, speed, traffic, PoE, errors), every radio (utilisation, clients), threats, firewall blocks, the last speed test and, with AdGuard set up, DNS queries (`unifi_dns_*`). Add `METRICS_CLIENTS=true` for one series per client (traffic and signal); that's many series on a big network, so it's off by default.
 
 ```yaml
 scrape_configs:
@@ -126,6 +137,9 @@ All settings are environment variables, see [`.env.example`](.env.example).
 | `DATA_DIR` | `/data` | Where the throughput history is kept (`history.csv`, one line per minute) |
 | `HISTORY_DAYS` | `30` | How many days of WAN and LTE history to keep (30 days ≈ 3 MB). Per-client history is always 24 h (`clients.gob.gz`) |
 | `UPDATE_CHECK` | `true` | Show in the sidebar when a newer release exists (asks GitHub every 6 h) |
+| `ADGUARD_URL` | – | AdGuard Home or AdGuard Admin, for DNS statistics |
+| `ADGUARD_USER` / `ADGUARD_PASS` | – | Its login |
+| `ADGUARD_VERIFY_TLS` | `true` | Set `false` for a self-signed certificate |
 | `METRICS` | `true` | Serve `/metrics` for Prometheus |
 | `METRICS_CLIENTS` | `false` | Include one series per client in `/metrics` |
 | `DEBUG` | `false` | Enables `/api/debug/probe` |

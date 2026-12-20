@@ -29,6 +29,25 @@ func main() {
 		w.Header().Set("X-Csrf-Token", "mock-csrf")
 		w.Write([]byte(`{"username":"demo"}`))
 	})
+	// AdGuard Home's /control/stats (user demo/demo), for ADGUARD_URL=http://127.0.0.1:9443
+	mux.HandleFunc("GET /control/stats", func(w http.ResponseWriter, r *http.Request) {
+		if u, p, ok := r.BasicAuth(); !ok || u != "demo" || p != "demo" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		q, b := make([]int, 24), make([]int, 24)
+		for i := range q {
+			q[i] = 1800 + (i*397)%900
+			b[i] = q[i] / 7
+		}
+		json.NewEncoder(w).Encode(map[string]any{
+			"num_dns_queries": 61234, "num_blocked_filtering": 8120, "num_replaced_safebrowsing": 3, "num_replaced_parental": 0,
+			"avg_processing_time": 0.0123, "time_units": "hours", "dns_queries": q, "blocked_filtering": b,
+			"top_queried_domains": []map[string]int{{"time.apple.com": 4120}, {"graph.facebook.com": 2890}, {"www.google.com": 2210}},
+			"top_blocked_domains": []map[string]int{{"app-measurement.com": 1810}, {"ads.example.net": 940}, {"telemetry.example.com": 512}},
+			"top_clients":         []map[string]int{{"10.0.30.21": 14100}, {"10.0.10.30": 9020}, {"10.0.1.44": 5100}, {"10.0.99.7": 800}},
+		})
+	})
 	legacy := func(path string, f func(r *http.Request) any) {
 		mux.HandleFunc("/proxy/network/api/s/default/"+path, func(w http.ResponseWriter, r *http.Request) {
 			if c, err := r.Cookie("TOKEN"); err != nil || c.Value != "mock" {

@@ -429,6 +429,7 @@ const views = {
         ${c.wired ? tile('Link', 'Wired', esc(c.via.split(' · ').slice(-1)[0] || '')) : tile('Signal', signal(c.signal))}
         ${tile('Now', `<span class="mono" style="font-size:15px">${rateStr(c.rxBps)} ↓ · ${rateStr(c.txBps)} ↑</span>`)}
         ${tile('This session', bytes(c.bytes), 'Connected ' + dur(c.uptime))}
+        ${c.dnsQueries ? tile('DNS queries', Math.round(c.dnsQueries).toLocaleString(), 'AdGuard · ' + (snap.dns && snap.dns.units === 'days' ? snap.dns.series.length + ' days' : '24 h')) : ''}
       </section>` : ''}
       <section class="card"><div class="card-head"><h2>Traffic · last 24 h</h2>${legend(false)}</div><div id="client-chart">${d ? '' : '<div class="unavailable">Loading…</div>'}</div></section>
       ${sigPts.length > 1 ? `<section class="card"><div class="card-head"><h2>Wi-Fi signal · last 24 h</h2><span class="tiny">Above −60 dBm is good, below −72 dBm weak</span></div>
@@ -528,6 +529,7 @@ const views = {
       ${snap.alerts.length > ui.alerts ? `<div style="padding-top:12px"><button class="btn" id="more-alerts">Show ${Math.min(25, snap.alerts.length - ui.alerts)} more</button> <span class="note">of the latest ${snap.alerts.length}</span></div>` : ''}`}
     </section>
     ${blocksCard()}
+    ${dnsCard()}
     <section class="card">
       <div class="card-head"><h2>Events</h2></div>
       ${ok('events') ? eventsList(snap.events) : unavailable('events')}
@@ -619,6 +621,25 @@ function blocksCard() {
     <div class="mono tiny" style="display:flex;justify-content:space-between;margin-bottom:18px"><span>24 h ago</span><span>12 h ago</span><span>now</span></div>
     <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:24px">
       ${list('Most blocked devices', b.clients, true)}${list('Policies', b.policies)}${list('Blocked destinations', b.targets)}
+    </div></section>`;
+}
+
+// ---------- AdGuard DNS ----------
+function dnsCard() {
+  if (!snap.sources || !('dns' in snap.sources)) return '';
+  const period = (d) => d && d.units === 'days' ? `${d.series.length} days` : '24 h';
+  if (!ok('dns')) return `<section class="card"><div class="card-head"><h2>DNS · AdGuard</h2></div>${unavailable('dns')}</section>`;
+  const d = snap.dns;
+  if (!d) return '';
+  const maxQ = Math.max(1, ...d.series.map((p) => p.q));
+  const row = (label, n) => `<div style="display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid var(--border);font-size:13.5px"><span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${label}</span><span class="mono">${Math.round(n).toLocaleString()}</span></div>`;
+  const list = (title, rows) => `<div><div class="label" style="margin-bottom:8px">${title}</div>${rows.length ? rows.join('') : '<div class="muted" style="font-size:13px">–</div>'}</div>`;
+  const peers = (d.clients || []).slice(0, 10).map((c) => row(c.mac ? `<a href="#/clients/${encodeURIComponent(c.mac)}">${esc(c.name)}</a> <span class="muted mono tiny">${esc(c.ip)}</span>` : `<span class="mono">${esc(c.ip)}</span>`, c.queries));
+  return `<section class="card"><div class="card-head"><div><h2>DNS · AdGuard · ${period(d)}</h2><p class="note" style="margin-top:4px">From ${esc(d.source)} · ${d.blockedPct.toFixed(1)}% blocked · ${d.avgMs.toFixed(1)} ms average</p></div>
+      <div style="text-align:right"><div class="big" style="margin:0">${Math.round(d.queries).toLocaleString()}</div><div class="note">${Math.round(d.blocked).toLocaleString()} blocked</div></div></div>
+    <div aria-label="DNS queries and blocks per ${d.units === 'days' ? 'day' : 'hour'}" role="img" style="display:flex;align-items:flex-end;gap:3px;height:56px;margin-bottom:18px">${d.series.map((p) => `<div title="${p.q.toLocaleString()} queries, ${p.b.toLocaleString()} blocked" style="flex:1;height:${Math.max(2, (p.q / maxQ) * 56)}px;display:flex;flex-direction:column;justify-content:flex-end;background:var(--green);opacity:.75;border-radius:2px 2px 0 0"><div style="height:${(p.b / Math.max(1, p.q)) * 100}%;background:var(--red)"></div></div>`).join('')}</div>
+    <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:24px">
+      ${list('Top clients', peers)}${list('Most queried', d.domains.map((r) => row(esc(r.name), r.n)))}${list('Most blocked', d.blockedDomains.map((r) => row(esc(r.name), r.n)))}
     </div></section>`;
 }
 

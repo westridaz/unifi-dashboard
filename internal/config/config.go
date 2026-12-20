@@ -30,6 +30,11 @@ type Config struct {
 
 	Notify Notify
 
+	// AdGuard Home, or AdGuard Admin (aa) for the whole fleet: anything that
+	// answers /control/stats with basic auth.
+	AdGuardURL, AdGuardUser, AdGuardPass string
+	AdGuardVerifyTLS                     bool
+
 	Metrics        bool // Prometheus /metrics
 	MetricsClients bool // include one series per client (many)
 
@@ -74,11 +79,15 @@ func Load() (Config, error) {
 			AppriseTag:    env("NOTIFY_APPRISE_TAG", ""),
 			WebhookURL:    env("NOTIFY_WEBHOOK_URL", ""),
 		},
-		Metrics:        envBool("METRICS", true),
-		MetricsClients: envBool("METRICS_CLIENTS", false),
-		Debug:          envBool("DEBUG", false),
-		UpdateCheck:    envBool("UPDATE_CHECK", true),
-		UpdateRepo:     env("UPDATE_REPO", "westridaz/unifi-dashboard"),
+		AdGuardURL:       strings.TrimRight(env("ADGUARD_URL", ""), "/"),
+		AdGuardUser:      env("ADGUARD_USER", ""),
+		AdGuardPass:      env("ADGUARD_PASS", ""),
+		AdGuardVerifyTLS: envBool("ADGUARD_VERIFY_TLS", true),
+		Metrics:          envBool("METRICS", true),
+		MetricsClients:   envBool("METRICS_CLIENTS", false),
+		Debug:            envBool("DEBUG", false),
+		UpdateCheck:      envBool("UPDATE_CHECK", true),
+		UpdateRepo:       env("UPDATE_REPO", "westridaz/unifi-dashboard"),
 	}
 	if c.Host == "" {
 		return c, fmt.Errorf("UNIFI_HOST is required, e.g. https://192.168.1.1")

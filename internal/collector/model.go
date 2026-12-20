@@ -29,6 +29,7 @@ type Snapshot struct {
 	Apps       []App       `json:"apps"`
 	SpeedTests []SpeedTest `json:"speedTests"`
 	Blocks     *Blocks     `json:"blocks,omitempty"`
+	DNS        *DNS        `json:"dns,omitempty"`
 }
 
 type WAN struct {
@@ -114,6 +115,8 @@ type Client struct {
 	TxBps    float64 `json:"txBps"`
 	Bytes24h float64 `json:"bytes"` // total traffic this session
 	Uptime   int64   `json:"uptime"`
+	// DNS queries in AdGuard's stats period; 0 when not among its top clients.
+	DNSQueries float64 `json:"dnsQueries,omitempty"`
 }
 
 type Network struct {
