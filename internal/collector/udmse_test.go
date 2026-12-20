@@ -2,6 +2,7 @@ package collector
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -55,12 +56,40 @@ func fakeUDMSE(t *testing.T) *httptest.Server {
 		if p, ok := strings.CutPrefix(r.URL.Path, "/proxy/network/v2/api/site/default/"); ok {
 			f := "v2_" + strings.ReplaceAll(p, "/", "_") + ".json"
 			if _, err := os.Stat(filepath.Join(dir, f)); err == nil {
-				w.Write(file(f))
+				w.Write(recent(file(f)))
 				return
 			}
 		}
 		http.NotFound(w, r)
 	}))
+}
+
+// recent moves the system log's timestamps so the newest entry is a minute
+// old, keeping their spacing: the collector only keeps 24 hours of log.
+func recent(b []byte) []byte {
+	var doc map[string]any
+	if json.Unmarshal(b, &doc) != nil {
+		return b
+	}
+	rows, ok := doc["data"].([]any)
+	if !ok {
+		return b
+	}
+	newest := 0.0
+	for _, r := range rows {
+		if ts, ok := r.(map[string]any)["timestamp"].(float64); ok && ts > newest {
+			newest = ts
+		}
+	}
+	shift := float64(time.Now().Add(-time.Minute).UnixMilli()) - newest
+	for _, r := range rows {
+		m := r.(map[string]any)
+		if ts, ok := m["timestamp"].(float64); ok {
+			m["timestamp"] = ts + shift
+		}
+	}
+	out, _ := json.Marshal(doc)
+	return out
 }
 
 func TestUDMSESnapshot(t *testing.T) {

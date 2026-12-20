@@ -108,7 +108,7 @@ func TestLTEPeriodsAndSignal(t *testing.T) {
 	}
 
 	sig := OpenSignal(dir, 30*24*time.Hour)
-	now := time.Now()
+	now := time.Unix(time.Now().Unix()/300*300-600+10, 0) // 10 s into a 5-minute slot
 	sig.Add(now, SignalPoint{RSRP: -92, Has: 1})
 	sig.Add(now.Add(time.Minute), SignalPoint{RSRP: -80, Has: 1}) // same 5-minute slot: skipped
 	sig.Close()
