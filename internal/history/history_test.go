@@ -51,8 +51,8 @@ func TestAddQueryPersist(t *testing.T) {
 
 func TestRetentionAndMigration(t *testing.T) {
 	dir := t.TempDir()
-	now := time.Now().Unix()
-	old := `[{"t":` + itoa(now-3*86400) + `,"rx":8,"tx":1},{"t":` + itoa(now-600) + `,"rx":4,"tx":2},{"t":` + itoa(now-590) + `,"rx":6,"tx":2}]`
+	m := time.Now().Unix()/60*60 - 600 // start of a minute, 10 minutes ago
+	old := `[{"t":` + itoa(m-3*86400) + `,"rx":8,"tx":1},{"t":` + itoa(m+5) + `,"rx":4,"tx":2},{"t":` + itoa(m+15) + `,"rx":6,"tx":2}]`
 	os.WriteFile(filepath.Join(dir, "history.json"), []byte(old), 0o644)
 	s, err := Open(dir, 2*24*time.Hour) // keep 2 days: the 3-day-old sample goes
 	if err != nil {
