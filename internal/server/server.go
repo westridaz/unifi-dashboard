@@ -57,6 +57,22 @@ func New(cfg config.Config, col *collector.Collector, static fs.FS) http.Handler
 		}
 	})
 
+	// Chart data: /api/history?range=1h|24h|7d|30d
+	mux.HandleFunc("GET /api/history", func(w http.ResponseWriter, r *http.Request) {
+		ranges := map[string]time.Duration{"1h": time.Hour, "6h": 6 * time.Hour, "24h": 24 * time.Hour, "7d": 7 * 24 * time.Hour, "30d": 30 * 24 * time.Hour}
+		rng := r.URL.Query().Get("range")
+		d, ok := ranges[rng]
+		if !ok {
+			rng, d = "24h", 24*time.Hour
+		}
+		to := time.Now()
+		from := to.Add(-d)
+		step, pts := col.History(from, to, 360)
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		json.NewEncoder(w).Encode(map[string]any{"range": rng, "from": from.Unix(), "to": to.Unix(), "step": step, "points": pts})
+	})
+
 	// Which console endpoints work on this firmware: status and field names only.
 	mux.HandleFunc("GET /api/debug/probe", func(w http.ResponseWriter, r *http.Request) {
 		if !cfg.Debug {

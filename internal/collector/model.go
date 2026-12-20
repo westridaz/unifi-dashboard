@@ -16,7 +16,6 @@ type Snapshot struct {
 	Gateway Gateway `json:"gateway"`
 	Counts  Counts  `json:"counts"`
 
-	History    []Point     `json:"history"` // WAN throughput, bits/s
 	Clients    []Client    `json:"clients"`
 	Networks   []Network   `json:"networks"`
 	Devices    []Device    `json:"devices"`
@@ -92,12 +91,6 @@ type Counts struct {
 	Devices       int `json:"devices"`
 	DevicesOnline int `json:"devicesOnline"`
 	Updates       int `json:"updates"`
-}
-
-type Point struct {
-	T  int64   `json:"t"` // unix seconds
-	Rx float64 `json:"rx"`
-	Tx float64 `json:"tx"`
 }
 
 type Client struct {

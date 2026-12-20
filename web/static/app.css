@@ -118,3 +118,12 @@ h2 { margin: 0; font-size: 15px; font-weight: 600; }
   .tile { padding: 14px; }
   .big { font-size: 22px; }
 }
+
+/* chart */
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.seg button { background: transparent; color: var(--muted); border: 0; padding: 0 12px; min-height: 32px; font: 500 12px Inter, sans-serif; cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--border); }
+.seg button[aria-pressed="true"] { background: var(--accent-soft); color: #7ee8db; }
+.seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.chart-box { cursor: crosshair; touch-action: pan-y; }
+.tip { position: absolute; top: 8px; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 13px; pointer-events: none; white-space: nowrap; box-shadow: 0 4px 16px rgba(0,0,0,.4); }

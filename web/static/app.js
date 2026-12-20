@@ -61,37 +61,152 @@ function signal(dbm) {
 const models = { UDMPROSE: 'UDM SE', UDMPRO: 'UDM Pro', UDM: 'UDM', UDR: 'UDR', UDMPROMAX: 'UDM Pro Max', UCGMAX: 'UCG Max', UCGULTRA: 'UCG Ultra', UXG: 'UXG' };
 const model = (m) => models[m] || m || '';
 
-// ---------- charts ----------
-function throughputChart(points) {
-  if (!points || points.length < 2) return '<div class="unavailable">Collecting data, the chart fills in as polls come in.</div>';
-  const W = 900, H = 220, pad = 6;
-  const t0 = points[0].t, t1 = points[points.length - 1].t, span = Math.max(1, t1 - t0);
-  const max = Math.max(1, ...points.map((p) => Math.max(p.rx, p.tx))) * 1.1;
-  // downsample to ~300 points (max per bucket keeps the peaks)
-  const step = Math.max(1, Math.ceil(points.length / 300));
-  const pts = [];
-  for (let i = 0; i < points.length; i += step) {
-    const b = points.slice(i, i + step);
-    pts.push({ t: b[b.length - 1].t, rx: Math.max(...b.map((p) => p.rx)), tx: Math.max(...b.map((p) => p.tx)) });
+// ---------- throughput chart ----------
+// History comes from /api/history per range; the chart's x axis always spans
+// the whole range, so gaps (dashboard off, console unreachable) show as gaps.
+const RANGES = [['1h', '1 h'], ['24h', '24 h'], ['7d', '7 d'], ['30d', '30 d']];
+const REFRESH = { '1h': 15e3, '24h': 60e3, '7d': 300e3, '30d': 300e3 };
+let hist = null, histLoading = false, histTimer = null;
+try { ui.range = localStorage.getItem('range') || '24h'; } catch (e) { ui.range = '24h'; }
+if (!REFRESH[ui.range]) ui.range = '24h';
+
+async function loadHistory() {
+  if (histLoading) return;
+  histLoading = true;
+  try {
+    const r = await fetch('api/history?range=' + ui.range);
+    if (r.ok) hist = await r.json();
+  } catch (e) { /* keep the last data */ }
+  histLoading = false;
+  clearTimeout(histTimer);
+  histTimer = setTimeout(loadHistory, REFRESH[ui.range]);
+  if (snap && ui.view === 'overview') drawChart();
+}
+
+function setRange(r) {
+  if (!REFRESH[r] || r === ui.range) return;
+  ui.range = r;
+  try { localStorage.setItem('range', r); } catch (e) { /* private mode */ }
+  hist = null;
+  ui.hover = null;
+  document.querySelectorAll('[data-range]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.range === r)));
+  drawChart();
+  loadHistory();
+}
+
+function chartCard() {
+  return `<section class="card">
+    <div class="card-head"><div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap"><h2>WAN throughput</h2>
+      <div role="group" aria-label="Time range" class="seg">${RANGES.map(([k, l]) => `<button type="button" data-range="${k}" aria-pressed="${ui.range === k}">${l}</button>`).join('')}</div></div>
+      <div class="legend"><span><i class="sw" style="background:var(--accent)"></i>Download</span><span><i class="sw" style="background:var(--amber)"></i>Upload</span><span><i class="sw" style="height:10px;width:12px;background:rgba(248,81,73,.25)"></i>On LTE backup</span></div></div>
+    <div id="chart"></div>
+  </section>`;
+}
+
+function drawChart() {
+  const el = document.getElementById('chart');
+  if (!el) return;
+  if (!hist || hist.range !== ui.range) {
+    el.innerHTML = '<div class="unavailable">Loading…</div>';
+    return;
   }
+  const pts = hist.points || [];
+  if (pts.length < 2) {
+    el.innerHTML = '<div class="unavailable">Collecting data. The chart fills in as the dashboard runs.</div>';
+    return;
+  }
+  const W = 900, H = 220, pad = 8;
+  const t0 = hist.from, t1 = hist.to, span = Math.max(1, t1 - t0), step = hist.step || 60;
+  const top = Math.max(1, ...pts.map((p) => Math.max(p.rx, p.tx))) * 1.12;
   const x = (t) => ((t - t0) / span) * W;
-  const y = (v) => H - pad - (v / max) * (H - pad * 2);
-  const line = (k) => pts.map((p, i) => `${i ? 'L' : 'M'}${x(p.t).toFixed(1)},${y(p[k]).toFixed(1)}`).join(' ');
-  const rx = line('rx');
+  const y = (v) => H - pad - (v / top) * (H - pad * 2);
+  // break the line where buckets are missing
+  const path = (k) => {
+    let d = '', prev = null;
+    for (const p of pts) {
+      const cmd = prev === null || p.t - prev > step * 2.5 ? 'M' : 'L';
+      d += `${cmd}${x(p.t + step / 2).toFixed(1)},${y(p[k]).toFixed(1)} `;
+      prev = p.t;
+    }
+    return d;
+  };
+  const area = () => {
+    let d = '', run = [];
+    const close = () => {
+      if (run.length > 1) d += `M${x(run[0].t + step / 2).toFixed(1)},${H} ` + run.map((p) => `L${x(p.t + step / 2).toFixed(1)},${y(p.rx).toFixed(1)}`).join(' ') + ` L${x(run[run.length - 1].t + step / 2).toFixed(1)},${H}Z `;
+      run = [];
+    };
+    let prev = null;
+    for (const p of pts) {
+      if (prev !== null && p.t - prev > step * 2.5) close();
+      run.push(p); prev = p.t;
+    }
+    close();
+    return d;
+  };
+  // LTE periods as shaded bands
+  let bands = '', start = null, last = null;
+  for (const p of pts.concat([{ t: Infinity }])) {
+    if (p.lte && start === null) start = p.t;
+    if ((!p.lte || p.t - last > step * 2.5) && start !== null) {
+      bands += `<rect x="${x(start).toFixed(1)}" y="0" width="${Math.max(2, x(last + step) - x(start)).toFixed(1)}" height="${H}" fill="#f85149" fill-opacity=".18"/>`;
+      start = p.lte ? p.t : null;
+    }
+    last = p.t;
+  }
   const grid = [0.25, 0.5, 0.75].map((f) => `<line x1="0" x2="${W}" y1="${(H * f).toFixed(0)}" y2="${(H * f).toFixed(0)}"/>`).join('');
+  const long = span > 2 * 86400;
+  const fmt = (s) => long
+    ? new Date(s * 1000).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })
+    : hhmm(s * 1000);
   const ticks = [];
-  const tick = (ms) => span < 1800 ? new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : hhmm(ms);
-  for (let i = 0; i <= 6; i++) ticks.push(`<span>${i === 6 ? 'now' : tick((t0 + (span * i) / 6) * 1000)}</span>`);
-  return `<div style="position:relative">
-    <svg role="img" aria-label="WAN throughput, peak ${esc(rateStr(max / 1.1))}" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="width:100%;height:220px;display:block">
-      <g stroke="#21262d" stroke-width="1">${grid}<line x1="0" x2="${W}" y1="${H - 1}" y2="${H - 1}"/></g>
-      <path d="${rx} L${W},${H} L0,${H}Z" fill="#3dd6c4" fill-opacity=".12"/>
-      <path d="${rx}" fill="none" stroke="#3dd6c4" stroke-width="2" vector-effect="non-scaling-stroke"/>
-      <path d="${line('tx')}" fill="none" stroke="#f5a524" stroke-width="2" vector-effect="non-scaling-stroke"/>
-    </svg>
-    <div class="tiny mono" style="position:absolute;top:2px;left:4px">${esc(rateStr(max / 1.1))}</div>
-  </div>
-  <div class="mono tiny" style="display:flex;justify-content:space-between;margin-top:6px">${ticks.join('')}</div>`;
+  for (let i = 0; i <= 6; i++) ticks.push(`<span>${i === 6 ? 'now' : fmt(t0 + (span * i) / 6)}</span>`);
+  const peakRx = Math.max(...pts.map((p) => p.rxMax || p.rx)), peakTx = Math.max(...pts.map((p) => p.txMax || p.tx));
+  el.innerHTML = `<div class="chart-box" style="position:relative" data-w="${W}">
+      <svg role="img" aria-label="WAN throughput over ${esc(ui.range)}: peak ${esc(rateStr(peakRx))} down, ${esc(rateStr(peakTx))} up" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="width:100%;height:220px;display:block">
+        ${bands}
+        <g stroke="#21262d" stroke-width="1">${grid}<line x1="0" x2="${W}" y1="${H - 1}" y2="${H - 1}"/></g>
+        <path d="${area()}" fill="#3dd6c4" fill-opacity=".12"/>
+        <path d="${path('rx')}" fill="none" stroke="#3dd6c4" stroke-width="2" vector-effect="non-scaling-stroke"/>
+        <path d="${path('tx')}" fill="none" stroke="#f5a524" stroke-width="2" vector-effect="non-scaling-stroke"/>
+        <line id="hover-line" x1="0" x2="0" y1="0" y2="${H}" stroke="#8b949e" stroke-width="1" vector-effect="non-scaling-stroke" visibility="hidden"/>
+      </svg>
+      <div class="tiny mono" style="position:absolute;top:2px;left:4px">${esc(rateStr(top / 1.12))}</div>
+      <div id="hover-tip" class="tip" hidden></div>
+    </div>
+    <div class="mono tiny" style="display:flex;justify-content:space-between;margin-top:6px">${ticks.join('')}</div>
+    <div class="note">Peak in this range: ${esc(rateStr(peakRx))} down · ${esc(rateStr(peakTx))} up${long ? ' · each point is ' + Math.round(step / 60) + ' min' : ''}</div>`;
+  if (ui.hover != null) showHover(ui.hover);
+}
+
+// Hover: nearest bucket to the pointer, with its time and values.
+function showHover(frac) {
+  const box = document.querySelector('.chart-box');
+  if (!box || !hist || !hist.points.length) return;
+  const t = hist.from + frac * (hist.to - hist.from);
+  let best = null;
+  for (const p of hist.points) if (!best || Math.abs(p.t - t) < Math.abs(best.t - t)) best = p;
+  if (!best || Math.abs(best.t - t) > hist.step * 3) return hideHover(false);
+  const W = 900, step = hist.step;
+  const xv = ((best.t + step / 2 - hist.from) / (hist.to - hist.from)) * W;
+  const line = document.getElementById('hover-line'), tip = document.getElementById('hover-tip');
+  line.setAttribute('x1', xv); line.setAttribute('x2', xv); line.setAttribute('visibility', 'visible');
+  const when = step > 60
+    ? new Date(best.t * 1000).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }) + '–' + hhmm((best.t + step) * 1000)
+    : new Date(best.t * 1000).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+  tip.innerHTML = `<div class="tiny">${esc(when)}${best.lte ? ' · <span style="color:#ff7b72">on LTE</span>' : ''}</div>
+    <div><span style="color:var(--accent)">↓</span> <span class="mono">${esc(rateStr(best.rx))}</span>${step > 60 && best.rxMax > best.rx * 1.2 ? ` <span class="tiny">peak ${esc(rateStr(best.rxMax))}</span>` : ''}</div>
+    <div><span style="color:var(--amber)">↑</span> <span class="mono">${esc(rateStr(best.tx))}</span>${step > 60 && best.txMax > best.tx * 1.2 ? ` <span class="tiny">peak ${esc(rateStr(best.txMax))}</span>` : ''}</div>`;
+  tip.hidden = false;
+  const bw = box.clientWidth, px = (xv / W) * bw;
+  tip.style.left = Math.min(Math.max(0, px + 12), bw - tip.offsetWidth) + 'px';
+  if (px + 12 + tip.offsetWidth > bw) tip.style.left = Math.max(0, px - tip.offsetWidth - 12) + 'px';
+}
+function hideHover(clear = true) {
+  if (clear) ui.hover = null;
+  const line = document.getElementById('hover-line'), tip = document.getElementById('hover-tip');
+  if (line) line.setAttribute('visibility', 'hidden');
+  if (tip) tip.hidden = true;
 }
 
 // ---------- views ----------
@@ -116,10 +231,7 @@ const views = {
       ${tile('Clients online', `<div class="big">${c.clients}</div>`, `${c.wifi} Wi-Fi · ${c.wired} wired`)}
     </section>
     ${w.lte ? lteCard(w.lte) : ''}
-    <section class="card">
-      <div class="card-head"><h2>WAN throughput · 24 h</h2><div class="legend"><span><i class="sw" style="background:var(--accent)"></i>Download</span><span><i class="sw" style="background:var(--amber)"></i>Upload</span></div></div>
-      ${throughputChart(snap.history)}
-    </section>
+    ${chartCard()}
     <section class="grid g-two">
       <div class="card">
         <div class="card-head"><h2>${hasBytes ? 'Top clients' : 'Clients'}</h2><a href="#/clients">All clients</a></div>
@@ -322,6 +434,10 @@ function render() {
     html = `<div class="head"><h1>Something went wrong</h1></div><div class="unavailable">This screen couldn't be drawn: ${esc(err.message)}. The raw data is at <a href="api/snapshot">api/snapshot</a>.</div>`;
   }
   $('#view').innerHTML = html;
+  if (ui.view === 'overview') {
+    drawChart();
+    if (!hist || hist.range !== ui.range) loadHistory();
+  }
   if (id && document.getElementById(id)) {
     const el = document.getElementById(id);
     el.focus();
@@ -364,6 +480,8 @@ $('#view').addEventListener('input', (e) => {
   if (e.target.id === 'q') { ui.q = e.target.value; render(); }
 });
 $('#view').addEventListener('click', (e) => {
+  const rb = e.target.closest('[data-range]');
+  if (rb) { setRange(rb.dataset.range); return; }
   const net = e.target.closest('[data-net]');
   if (net) { ui.net = net.dataset.net; render(); return; }
   const s = e.target.closest('[data-sort]');
@@ -371,6 +489,15 @@ $('#view').addEventListener('click', (e) => {
   if (e.target.id === 'csv') exportCSV();
   if (e.target.id === 'more-alerts') { ui.alerts += 25; render(); }
 });
+
+$('#view').addEventListener('pointermove', (e) => {
+  const box = e.target.closest && e.target.closest('.chart-box');
+  if (!box) { if (ui.hover != null) hideHover(); return; }
+  const r = box.getBoundingClientRect();
+  ui.hover = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+  showHover(ui.hover);
+});
+$('#view').addEventListener('pointerleave', () => hideHover());
 
 function exportCSV() {
   const rows = [['name', 'mac', 'ip', 'network', 'vlan', 'wired', 'connected_via', 'signal_dbm', 'bytes', 'uptime_s']]
@@ -389,7 +516,7 @@ function connect() {
     live = true;
     snap = JSON.parse(m.data);
     // Go sends null for an empty list; the views expect arrays.
-    for (const k of ['history', 'clients', 'networks', 'devices', 'events', 'alerts', 'apps', 'speedTests']) snap[k] = snap[k] || [];
+    for (const k of ['clients', 'networks', 'devices', 'events', 'alerts', 'apps', 'speedTests']) snap[k] = snap[k] || [];
     snap.sources = snap.sources || {};
     snap.threats = snap.threats || {};
     snap.wan.links = snap.wan.links || [];

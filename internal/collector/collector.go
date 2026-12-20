@@ -5,9 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"log"
-	"math"
-	"os"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -16,6 +13,7 @@ import (
 	"time"
 
 	"github.com/westridaz/unifi-dashboard/internal/config"
+	"github.com/westridaz/unifi-dashboard/internal/history"
 	"github.com/westridaz/unifi-dashboard/internal/unifi"
 	"github.com/westridaz/unifi-dashboard/internal/version"
 )
@@ -30,10 +28,7 @@ type Collector struct {
 	snap Snapshot
 	subs map[chan []byte]struct{}
 
-	history     []Point
-	peakDay     int
-	peakRx      float64
-	peakTx      float64
+	hist        *history.Store
 	siteID      string // Integration API site id
 	lastSlow    time.Time
 	slow        slowData
@@ -87,30 +82,35 @@ func (col *Collector) Subscribe() (chan []byte, func()) {
 }
 
 func (col *Collector) Run(ctx context.Context) {
-	col.loadHistory()
-	today := time.Now().YearDay()
-	col.peakDay = today
-	for _, p := range col.history {
-		if time.Unix(p.T, 0).YearDay() == today {
-			col.peakRx, col.peakTx = max(col.peakRx, p.Rx), max(col.peakTx, p.Tx)
+	if col.hist == nil {
+		h, err := history.Open(col.cfg.DataDir, time.Duration(col.cfg.HistoryDays)*24*time.Hour)
+		if err != nil {
+			log.Printf("history: %v (chart history won't be kept)", err)
 		}
+		col.hist = h
 	}
 	t := time.NewTicker(col.cfg.PollInterval)
 	defer t.Stop()
-	save := time.NewTicker(5 * time.Minute)
-	defer save.Stop()
 	col.poll(ctx)
 	for {
 		select {
 		case <-ctx.Done():
-			col.saveHistory()
+			if col.hist != nil {
+				col.hist.Close()
+			}
 			return
 		case <-t.C:
 			col.poll(ctx)
-		case <-save.C:
-			col.saveHistory()
 		}
 	}
+}
+
+// History returns the chart data for [from, to] in about n points.
+func (col *Collector) History(from, to time.Time, n int) (int64, []history.Point) {
+	if col.hist == nil {
+		return 60, nil
+	}
+	return col.hist.Query(from, to, n)
 }
 
 func (col *Collector) poll(ctx context.Context) {
@@ -125,7 +125,7 @@ func (col *Collector) poll(ctx context.Context) {
 		Threshold: col.cfg.SpeedtestThreshold,
 		Version:   version.Info{Current: version.Version},
 		WAN:       WAN{Status: "unknown", Latency: -1},
-		History:   []Point{}, Clients: []Client{}, Networks: []Network{}, Devices: []Device{},
+		Clients:   []Client{}, Networks: []Network{}, Devices: []Device{},
 		Events: []Event{}, Alerts: []Alert{}, Apps: []App{}, SpeedTests: []SpeedTest{},
 		Gateway: Gateway{CPU: -1, Mem: -1, Temp: -1},
 	}
@@ -147,7 +147,7 @@ func (col *Collector) poll(ctx context.Context) {
 		}
 		if !col.filled && s.Sources["overview"] == "ok" {
 			col.filled = true
-			if len(col.history) == 0 || time.Unix(col.history[0].T, 0).After(time.Now().Add(-time.Hour)) {
+			if col.hist != nil && (col.hist.Oldest().IsZero() || col.hist.Oldest().After(time.Now().Add(-time.Hour))) {
 				col.prefillHistory(ctx)
 			}
 		}
@@ -185,12 +185,16 @@ func (col *Collector) poll(ctx context.Context) {
 	if col.versionInfo != nil {
 		s.Version = col.versionInfo()
 	}
-	if s.WAN.HasRates {
-		col.record(s.UpdatedAt, s.WAN.RxBps, s.WAN.TxBps)
+	if s.WAN.HasRates && col.hist != nil {
+		onLTE := false
+		for _, l := range s.WAN.Links {
+			onLTE = onLTE || (l.Kind == "lte" && l.Active)
+		}
+		col.hist.Add(s.UpdatedAt, s.WAN.RxBps, s.WAN.TxBps, onLTE)
 	}
-	s.WAN.PeakRx, s.WAN.PeakTx = col.peakRx, col.peakTx
-	if col.history != nil {
-		s.History = col.history
+	if col.hist != nil {
+		y, m, d := s.UpdatedAt.Date()
+		s.WAN.PeakRx, s.WAN.PeakTx = col.hist.Peak(time.Date(y, m, d, 0, 0, 0, 0, s.UpdatedAt.Location()))
 	}
 
 	b, _ := json.Marshal(s)
@@ -203,27 +207,6 @@ func (col *Collector) poll(ctx context.Context) {
 		}
 	}
 	col.mu.Unlock()
-}
-
-func (col *Collector) record(now time.Time, rx, tx float64) {
-	if now.YearDay() != col.peakDay {
-		col.peakDay, col.peakRx, col.peakTx = now.YearDay(), 0, 0
-	}
-	if rx > col.peakRx {
-		col.peakRx = rx
-	}
-	if tx > col.peakTx {
-		col.peakTx = tx
-	}
-	col.history = append(col.history, Point{T: now.Unix(), Rx: rx, Tx: tx})
-	cut := now.Add(-historyWindow).Unix()
-	i := 0
-	for i < len(col.history) && col.history[i].T < cut {
-		i++
-	}
-	if i > 0 {
-		col.history = append([]Point(nil), col.history[i:]...)
-	}
 }
 
 // ---------- legacy API (local user) ----------
@@ -673,21 +656,19 @@ func (col *Collector) prefillHistory(ctx context.Context) {
 		}
 	}
 	// Keep what was recorded live; add the console's 5-minute points before it.
-	first := int64(math.MaxInt64)
-	if len(col.history) > 0 {
-		first = col.history[0].T
-	}
-	var older []Point
+	var older []history.Minute
 	for _, d := range data {
-		t := int64(num(d, "time")) / 1000
-		if t >= first || !has(d, "wan-rx_bytes") {
+		if !has(d, "wan-rx_bytes") {
 			continue
 		}
-		older = append(older, Point{T: t, Rx: num(d, "wan-rx_bytes") * 8 / 300, Tx: num(d, "wan-tx_bytes") * 8 / 300})
+		rx, tx := num(d, "wan-rx_bytes")*8/300, num(d, "wan-tx_bytes")*8/300
+		older = append(older, history.Minute{T: int64(num(d, "time")) / 1000 / 60 * 60, Rx: rx, Tx: tx, RxMax: rx, TxMax: tx})
 	}
-	sort.Slice(older, func(i, j int) bool { return older[i].T < older[j].T })
-	col.history = append(older, col.history...)
-	log.Printf("history: loaded %d five-minute points from the console", len(older))
+	n := 0
+	if col.hist != nil {
+		n = col.hist.AddMinutes(older)
+	}
+	log.Printf("history: loaded %d five-minute points from the console", n)
 }
 
 // ---------- Integration API (API key only) ----------
@@ -1446,35 +1427,4 @@ func levelFromSeverity(sev, key string) string {
 		return "warn"
 	}
 	return eventLevel(key)
-}
-
-// ---------- history on disk ----------
-
-func (col *Collector) historyPath() string { return filepath.Join(col.cfg.DataDir, "history.json") }
-
-func (col *Collector) loadHistory() {
-	b, err := os.ReadFile(col.historyPath())
-	if err != nil {
-		return
-	}
-	var h []Point
-	if json.Unmarshal(b, &h) == nil {
-		cut := time.Now().Add(-historyWindow).Unix()
-		for _, p := range h {
-			if p.T >= cut {
-				col.history = append(col.history, p)
-			}
-		}
-	}
-}
-
-func (col *Collector) saveHistory() {
-	if err := os.MkdirAll(col.cfg.DataDir, 0o755); err != nil {
-		return
-	}
-	b, _ := json.Marshal(col.history)
-	tmp := col.historyPath() + ".tmp"
-	if os.WriteFile(tmp, b, 0o644) == nil {
-		_ = os.Rename(tmp, col.historyPath())
-	}
 }

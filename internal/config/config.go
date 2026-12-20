@@ -21,6 +21,7 @@ type Config struct {
 	PollInterval time.Duration // fast data: WAN, clients, devices
 	SlowInterval time.Duration // slow data: DPI, events, IPS, speed tests
 	DataDir      string        // throughput history is kept here
+	HistoryDays  int           // how long the chart history is kept
 
 	SpeedtestThreshold float64 // Mbps; lower downloads are flagged
 
@@ -44,6 +45,7 @@ func Load() (Config, error) {
 		PollInterval:       envDur("POLL_INTERVAL", 10*time.Second),
 		SlowInterval:       envDur("SLOW_INTERVAL", 60*time.Second),
 		DataDir:            env("DATA_DIR", "/data"),
+		HistoryDays:        int(envFloat("HISTORY_DAYS", 30)),
 		SpeedtestThreshold: envFloat("SPEEDTEST_THRESHOLD_MBPS", 0),
 		DashUser:           env("DASH_USER", ""),
 		DashPass:           env("DASH_PASS", ""),
@@ -62,6 +64,9 @@ func Load() (Config, error) {
 	}
 	if c.User != "" && c.Password == "" {
 		return c, fmt.Errorf("UNIFI_PASS is required when UNIFI_USER is set")
+	}
+	if c.HistoryDays < 1 {
+		c.HistoryDays = 1
 	}
 	if c.PollInterval < 2*time.Second {
 		c.PollInterval = 2 * time.Second

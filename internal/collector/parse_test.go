@@ -2,7 +2,6 @@ package collector
 
 import (
 	"testing"
-	"time"
 )
 
 func TestNum(t *testing.T) {
@@ -17,20 +16,6 @@ func TestLinkSpeed(t *testing.T) {
 		if got := linkSpeed(in); got != want {
 			t.Errorf("linkSpeed(%d) = %q, want %q", in, got, want)
 		}
-	}
-}
-
-func TestRecordTrimsAndPeaks(t *testing.T) {
-	c := &Collector{}
-	now := time.Now()
-	c.record(now.Add(-25*time.Hour), 1, 1)
-	c.record(now, 5, 2)
-	c.record(now.Add(time.Second), 3, 4)
-	if len(c.history) != 2 {
-		t.Fatalf("history not trimmed: %d points", len(c.history))
-	}
-	if c.peakRx != 5 || c.peakTx != 4 {
-		t.Fatalf("peaks %v/%v", c.peakRx, c.peakTx)
 	}
 }
 
