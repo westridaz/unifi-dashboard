@@ -121,3 +121,24 @@ func TestPolicyName(t *testing.T) {
 		}
 	}
 }
+
+func TestClientTraffic(t *testing.T) {
+	port := &Port{RxBps: 80, TxBps: 160}
+	for _, x := range []struct {
+		name          string
+		c             map[string]any
+		wired         bool
+		port          *Port
+		rx, tx, total float64
+	}{
+		{"wifi", map[string]any{"tx_bytes-r": 10.0, "rx_bytes-r": 1.0, "tx_bytes": 5.0, "rx_bytes": 6.0}, false, nil, 80, 8, 11},
+		{"wired fields", map[string]any{"wired-tx_bytes-r": 10.0, "wired-rx_bytes-r": 1.0, "wired-tx_bytes": 5.0, "wired-rx_bytes": 6.0, "tx_bytes-r": 99.0}, true, port, 80, 8, 11},
+		{"wired, older fields", map[string]any{"tx_bytes-r": 10.0, "rx_bytes-r": 1.0}, true, nil, 80, 8, 0},
+		{"wired, only the port", map[string]any{}, true, port, 160, 80, 0},
+		{"wired, shared port", map[string]any{}, true, nil, 0, 0, 0},
+	} {
+		if rx, tx, total := clientTraffic(x.c, x.wired, x.port); rx != x.rx || tx != x.tx || total != x.total {
+			t.Errorf("%s: got %v %v %v", x.name, rx, tx, total)
+		}
+	}
+}

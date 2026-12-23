@@ -48,6 +48,7 @@
   --line-soft: var(--border);
 }
 :root[data-theme="dark"] {
+  color-scheme: dark;
   --green: #5bd38a;
   --green-dark: #6fdc98;
   --green-light: rgba(91, 211, 138, 0.13);
@@ -277,7 +278,7 @@ button.port:hover { border-color: var(--green); }
 .topo-stage.dragging { cursor: grabbing; }
 #topo-world { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
 #topo-svg { position: absolute; top: 0; left: 0; overflow: visible; }
-.tn { --st: var(--green); position: absolute; top: 0; left: 0; width: 216px; height: 46px; scroll-margin-top: 76px; display: flex; align-items: center; background: var(--card); border: 1px solid var(--border); border-left: 4px solid var(--st); border-radius: 9px; box-shadow: var(--shadow); }
+.tn { --st: var(--green); position: absolute; top: 0; left: 0; width: 208px; height: 46px; scroll-margin-top: 76px; display: flex; align-items: center; background: var(--card); border: 1px solid var(--border); border-left: 4px solid var(--st); border-radius: 9px; box-shadow: var(--shadow); }
 .tn.warn { --st: var(--amber); } .tn.down { --st: var(--red); } .tn.idle { --st: var(--text-muted); }
 .tn.down { background: linear-gradient(var(--red-light), var(--red-light)), var(--card); border-color: var(--red); }
 .tn:hover { background: var(--hover); }
@@ -308,8 +309,9 @@ button.port:hover { border-color: var(--green); }
 .te.f0 .dots { display: none; }
 .te.f2 .dots { animation-duration: 4s; } .te.f3 .dots { animation-duration: 2.4s; } .te.f4 .dots { animation-duration: 1.4s; }
 .te.up .dots { animation-direction: reverse; }
+.topo.still .dots { animation: none; }
 @keyframes topo-flow { from { stroke-dashoffset: 112; } to { stroke-dashoffset: 0; } }
-.topo-zoom { position: absolute; right: 14px; bottom: 14px; display: flex; flex-direction: column; gap: 6px; }
+.topo-zoom { position: absolute; right: 14px; bottom: 14px; display: flex; gap: 6px; }
 .topo-zoom .icon-btn { background: var(--card); font-size: 18px; }
 .topo-panel { width: 300px; flex: none; border-left: 1px solid var(--border); padding: 18px; overflow-y: auto; background: var(--card); }
 .topo-panel[hidden] { display: none; }
@@ -330,7 +332,8 @@ button.port:hover { border-color: var(--green); }
 .topo-panel li .mono { flex: none; font-size: 12px; }
 .topo.list { height: auto; min-height: 0; }
 .topo.list .topo-stage { touch-action: auto; cursor: default; }
-.topo.list .topo-zoom { display: none; }
+.topo.list .topo-zoom { top: 14px; bottom: auto; }
+.topo.list .topo-zoom button:not(#topo-motion) { display: none; }
 .topo.list .topo-panel { max-height: calc(100dvh - 110px); position: sticky; top: 72px; }
 .topo:fullscreen { height: 100dvh; border: 0; border-radius: 0; background: var(--bg); }
 
@@ -354,5 +357,4 @@ button.port:hover { border-color: var(--green); }
 }
 @media (prefers-reduced-motion: reduce) {
   html, .sidebar, .main { transition: none; }
-  .te .dots { animation: none; }
 }

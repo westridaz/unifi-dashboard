@@ -5,8 +5,8 @@
 // once the page runs. Elements are kept between polls and updated in place,
 // so the moving dots, zoom and scroll position survive every update.
 const topo = (() => {
-  const W = 216, H = 46, GAP_X = 56, ROW = 58, INDENT = 20, MAX_CLIENTS = 12;
-  const NARROW = matchMedia('(max-width: 820px)');
+  const W = 208, H = 46, GAP_X = 40, ROW = 58, INDENT = 20, MAX_CLIENTS = 12;
+  const NARROW = matchMedia('(max-width: 820px)'), CALM = matchMedia('(prefers-reduced-motion: reduce)');
   const state = { q: '', sel: null, open: new Set(), all: new Set(), layout: null, k: 1, x: 0, y: 0, moved: false };
   const els = { nodes: new Map(), edges: new Map() };
   let tree = null, stage = null, sizeWatch = null;
@@ -14,6 +14,7 @@ const topo = (() => {
   try {
     state.open = new Set(JSON.parse(localStorage.getItem('topo-open') || '[]'));
     state.layout = localStorage.getItem('topo-layout');
+    state.motion = localStorage.getItem('topo-motion');
   } catch (e) { /* private mode */ }
   const store = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* private mode */ } };
   const asList = () => (state.layout || (NARROW.matches ? 'list' : 'map')) === 'list';
@@ -48,8 +49,11 @@ const topo = (() => {
     const gwDev = s.devices.find((d) => d.type === 'gateway');
     const gw = add({ id: gwDev ? 'd:' + gwDev.id : 'gateway', kind: 'gateway', dev: gwDev, name: (gwDev && gwDev.name) || s.gateway.name || 'Gateway', status: gwDev && !gwDev.online ? 'down' : 'ok', rx: w.rxBps, tx: w.txBps });
 
+    // Two lines can come from the same provider: then add the interface.
+    const isp = (l) => l.isp || (l.kind === 'lte' && w.lte && w.lte.operator) || l.name;
+    const linkName = (l) => links.some((o) => o !== l && isp(o) === isp(l)) && isp(l) !== l.name ? `${isp(l)} · ${l.name}` : isp(l);
     for (const l of links) {
-      const n = add({ id: 'l:' + l.name, kind: l.kind === 'lte' ? 'lte' : 'link', link: l, name: l.isp || (l.kind === 'lte' && w.lte && w.lte.operator) || l.name, parents: [net], status: !l.up ? 'down' : l.active ? 'ok' : 'idle' });
+      const n = add({ id: 'l:' + l.name, kind: l.kind === 'lte' ? 'lte' : 'link', link: l, name: linkName(l), parents: [net], status: !l.up ? 'down' : l.active ? 'ok' : 'idle' });
       if (l.active && l.up) { n.rx = w.rxBps; n.tx = w.txBps; }
       if (l.active && l.up && l.kind === 'lte') { n.status = 'warn'; n.why.push('The main line is down, so traffic runs over mobile data.'); }
       n.sub = !l.up ? 'Down' : l.active ? flow(n) : 'Standby' + (l.latency >= 0 ? ` · ${Math.round(l.latency)} ms` : '');
@@ -88,7 +92,8 @@ const topo = (() => {
       p.clients.push(n);
     }
 
-    // A device's traffic: its uplink port's counters, else the sum of what hangs under it.
+    // A device's traffic: the counters of the port it hangs on, else those of its
+    // own uplink port (some switches measure nothing), else the sum of its clients.
     const total = (n) => {
       let rx = 0, tx = 0, count = n.clients.length;
       for (const c of n.clients) { rx += c.rx; tx += c.tx; }
@@ -97,7 +102,10 @@ const topo = (() => {
       if (n !== gw) {
         const pd = n.parents[0].dev;
         n.port = pd && (pd.ports || []).find((p) => (p.peers || []).some((x) => x.kind === 'device' && x.id === n.dev.id));
-        if (n.port && n.port.rxBps + n.port.txBps > 0) { rx = n.port.txBps; tx = n.port.rxBps; }
+        if (n.port && n.port.rxBps + n.port.txBps > 0) { rx = n.port.txBps; tx = n.port.rxBps; } else {
+          const own = (n.dev.ports || []).filter((p) => p.uplink && p.rxBps + p.txBps > 0);
+          if (own.length) { rx = own.reduce((a, p) => a + p.rxBps, 0); tx = own.reduce((a, p) => a + p.txBps, 0); }
+        }
         n.rx = n.status === 'down' ? 0 : rx; n.tx = n.status === 'down' ? 0 : tx;
       }
       n.sub = n.status === 'down' ? 'Offline' : `${plural(count, 'client')} · ↓ ${rateStr(n.rx)}`;
@@ -248,14 +256,27 @@ const topo = (() => {
     byId('topo-found').textContent = q ? (n ? `${n} match${n === 1 ? '' : 'es'}` : 'No matches') : '';
   }
 
+  // Moving dots follow the system's reduced-motion setting (on Windows:
+  // Animation effects) until someone presses the button.
+  const moving = () => state.motion ? state.motion === 'on' : !CALM.matches;
+  function motion() {
+    const on = moving(), b = byId('topo-motion'), label = on ? 'Stop the moving dots' : 'Show traffic moving';
+    byId('topo').classList.toggle('still', !on);
+    b.innerHTML = svg(on ? '<path d="M8 5v14M16 5v14"/>' : '<path d="M7 4l13 8-13 8z"/>');
+    b.setAttribute('aria-label', label); b.title = label;
+  }
+  CALM.addEventListener('change', () => { if (byId('topo')) motion(); });
+
   // ---------- zoom and pan ----------
   function view() { byId('topo-world').style.transform = `translate(${state.x}px, ${state.y}px) scale(${state.k})`; }
   function fit(whole) {
     const bw = stage.clientWidth, bh = stage.clientHeight;
     if (!bw) return;
     if (asList()) { state.k = Math.min(1.1, (bw - 24) / Math.max(state.w, 1)); state.x = 12; state.y = 16; stage.style.height = state.h * state.k + 32 + 'px'; } else {
-      state.k = Math.max(whole ? 0.25 : 0.62, Math.min(1.25, (bw - 48) / state.w, (bh - 48) / state.h));
-      state.x = Math.max(16, (bw - state.w * state.k) / 2); state.y = Math.max(16, (bh - state.h * state.k) / 2);
+      state.k = Math.max(whole ? 0.25 : NARROW.matches ? 0.62 : 0.55, Math.min(1.25, (bw - 48) / state.w, (bh - 48) / state.h));
+      state.x = Math.max(16, (bw - state.w * state.k) / 2); 
+      // Too tall to fit: start at the gateway, not at an empty corner.
+      state.y = state.h * state.k > bh - 32 ? bh / 2 - (tree.gw.y + H / 2) * state.k : (bh - state.h * state.k) / 2;
     }
     view();
   }
@@ -277,6 +298,7 @@ const topo = (() => {
     stage = byId('topo-stage');
     els.nodes.clear(); els.edges.clear();
     state.moved = false;
+    motion();
     if (sizeWatch) sizeWatch.disconnect();
     let lastW = 0;
     sizeWatch = new ResizeObserver(() => {
@@ -395,11 +417,17 @@ const topo = (() => {
     if (node) {
       const id = node.dataset.id;
       if (id.startsWith('m:')) state.all.add(id.slice(2));
-      else if (t('.tn-toggle')) toggle(id);
+      else if (t('.tn-toggle')) {
+        // Opening a device moves the rest around it, not the device itself.
+        const at = state.y + tree.nodes.get(id).y * state.k;
+        toggle(id); draw();
+        if (!asList() && state.h * state.k > stage.clientHeight - 32) { state.y = at - tree.nodes.get(id).y * state.k; state.moved = true; view(); }
+        return;
+      }
       else state.sel = state.sel === id ? null : id;
       draw();
       // On a phone the details cover the bottom half: keep the node above them.
-      if (state.sel === id && NARROW.matches && asList() && !t('.tn-toggle')) node.scrollIntoView({ block: 'start' });
+      if (state.sel === id && NARROW.matches && asList()) node.scrollIntoView({ block: 'start' });
       return;
     }
     if (t('[data-topo-close]')) { state.sel = null; return draw(); }
@@ -415,6 +443,7 @@ const topo = (() => {
       store('topo-open', JSON.stringify([...state.open])); state.moved = false;
       draw(); label(); return;
     }
+    if (t('#topo-motion')) { state.motion = moving() ? 'off' : 'on'; store('topo-motion', state.motion); return motion(); }
     if (t('#topo-full')) {
       if (document.fullscreenElement) document.exitFullscreen(); else if (byId('topo').requestFullscreen) byId('topo').requestFullscreen().catch(() => {});
       state.moved = false;
@@ -437,7 +466,7 @@ const topo = (() => {
       <section class="card topo" id="topo" aria-label="Network map">
         <div class="topo-stage" id="topo-stage">
           <div id="topo-world"><svg id="topo-svg" aria-hidden="true"><g id="topo-edges"></g></svg><div id="topo-nodes"></div></div>
-          <div class="topo-zoom"><button type="button" class="icon-btn" data-topo-zoom="in" aria-label="Zoom in">+</button><button type="button" class="icon-btn" data-topo-zoom="out" aria-label="Zoom out">−</button><button type="button" class="icon-btn" data-topo-zoom="fit" aria-label="Fit the map" title="Fit">${svg('<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>')}</button><button type="button" class="icon-btn" id="topo-full" aria-label="Full screen" title="Full screen">${svg('<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8"/>')}</button></div>
+          <div class="topo-zoom"><button type="button" class="icon-btn" id="topo-motion"></button><button type="button" class="icon-btn" data-topo-zoom="in" aria-label="Zoom in">+</button><button type="button" class="icon-btn" data-topo-zoom="out" aria-label="Zoom out">−</button><button type="button" class="icon-btn" data-topo-zoom="fit" aria-label="Fit the map" title="Fit">${svg('<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>')}</button><button type="button" class="icon-btn" id="topo-full" aria-label="Full screen" title="Full screen">${svg('<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8"/>')}</button></div>
         </div>
         <aside class="topo-panel" id="topo-panel" aria-label="Details" hidden></aside>
       </section>

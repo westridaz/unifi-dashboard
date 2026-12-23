@@ -526,17 +526,50 @@ func (col *Collector) pollLegacy(ctx context.Context, s *Snapshot) {
 			}
 		}
 	}
+	// Wired clients that have a switch port to themselves: that port's counters
+	// are theirs, for consoles that report no rates per wired client.
+	perPort := map[string]int{}
+	portKey := func(c map[string]any) string { return str(c, "sw_mac") + "#" + itoa(int(num(c, "sw_port"))) }
+	for _, c := range clients {
+		if boolean(c, "is_wired") {
+			perPort[portKey(c)]++
+		}
+	}
+	ownPort := func(c map[string]any) *Port {
+		i, ok := devIdx[str(c, "sw_mac")]
+		if !ok || perPort[portKey(c)] != 1 {
+			return nil
+		}
+		for j := range s.Devices[i].Ports {
+			p := &s.Devices[i].Ports[j]
+			if p.Idx != int(num(c, "sw_port")) || p.Uplink {
+				continue
+			}
+			for _, x := range p.Peers {
+				if x.Kind == "device" {
+					return nil
+				}
+			}
+			return p
+		}
+		return nil
+	}
 	for _, c := range clients {
 		wired := boolean(c, "is_wired")
+		var port *Port
+		if wired {
+			port = ownPort(c)
+		}
+		rx, tx, total := clientTraffic(c, wired, port)
 		cl := Client{
 			Name:     firstOr(str(c, "name", "hostname", "display_name"), str(c, "oui"), str(c, "mac")),
 			MAC:      str(c, "mac"),
 			IP:       str(c, "ip", "last_ip"),
 			Wired:    wired,
 			Uptime:   int64(num(c, "uptime")),
-			RxBps:    num(c, "tx_bytes-r") * 8, // the console counts from its own side
-			TxBps:    num(c, "rx_bytes-r") * 8,
-			Bytes24h: num(c, "tx_bytes") + num(c, "rx_bytes"),
+			RxBps:    rx,
+			TxBps:    tx,
+			Bytes24h: total,
 		}
 		if n, ok := netByID[str(c, "network_id")]; ok {
 			cl.Network, cl.VLAN = n.Name, n.VLAN
@@ -602,6 +635,21 @@ func (col *Collector) pollLegacy(ctx context.Context, s *Snapshot) {
 		}
 		return s.Networks[i].Name < s.Networks[j].Name
 	})
+}
+
+// clientTraffic returns a client's download and upload (bits/s) and its bytes
+// this session. The console counts from its own side, so its tx is the
+// client's download. Wired clients have their own "wired-" fields; without
+// rates there, the switch port stands in when the client is alone on it.
+func clientTraffic(c map[string]any, wired bool, port *Port) (rx, tx, total float64) {
+	if !wired {
+		return num(c, "tx_bytes-r") * 8, num(c, "rx_bytes-r") * 8, num(c, "tx_bytes") + num(c, "rx_bytes")
+	}
+	rx, tx = num(c, "wired-tx_bytes-r", "tx_bytes-r")*8, num(c, "wired-rx_bytes-r", "rx_bytes-r")*8
+	if rx+tx == 0 && port != nil {
+		rx, tx = port.TxBps, port.RxBps
+	}
+	return rx, tx, num(c, "wired-tx_bytes", "tx_bytes") + num(c, "wired-rx_bytes", "rx_bytes")
 }
 
 type uplinkRef struct {
