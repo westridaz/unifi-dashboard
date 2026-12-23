@@ -84,11 +84,16 @@ const topo = (() => {
       p = p || gw;
       n.parents = [p]; p.kids.push(n);
     }
+    // Wired clients behind one port (virtual machines, say) can't be told apart
+    // when the console gives no rate for them: that is unknown, not idle.
+    const perPort = {}, portOf = (c) => c.deviceId + '#' + c.port;
+    for (const c of s.clients) if (c.wired) perPort[portOf(c)] = (perPort[portOf(c)] || 0) + 1;
     for (const c of s.clients) {
       const p = nodes.get('d:' + c.deviceId) || gw;
       const n = add({ id: 'c:' + c.mac, kind: c.wired ? 'wired' : 'wifi', client: c, name: c.name || c.mac, parents: [p], status: 'ok', rx: c.rxBps, tx: c.txBps });
       if (!c.wired && c.signal && c.signal < -75) { n.status = 'warn'; n.why.push(`Weak Wi-Fi signal: ${c.signal} dBm.`); }
-      n.sub = (c.network ? c.network + ' · ' : '') + (c.rxBps + c.txBps >= 1000 ? `↓ ${rateStr(c.rxBps)}` : 'idle');
+      n.unknown = c.wired && c.rxBps + c.txBps === 0 && perPort[portOf(c)] > 1;
+      n.sub = (c.network ? c.network + ' · ' : '') + (c.rxBps + c.txBps >= 1000 ? `↓ ${rateStr(c.rxBps)}` : n.unknown ? 'not measured' : 'idle');
       p.clients.push(n);
     }
 
@@ -358,7 +363,7 @@ const topo = (() => {
     const text = (k, v) => row(k, v ? esc(v) : '');
     const c = n.client, d = n.dev, l = n.link;
     let href = '', label = '';
-    row('Download', rateStr(n.rx)); row('Upload', rateStr(n.tx));
+    if (n.unknown) row('Traffic', 'Not measured: shares a switch port'); else { row('Download', rateStr(n.rx)); row('Upload', rateStr(n.tx)); }
     if (c) {
       text('IP address', c.ip); text('MAC', c.mac); row('Network', c.network ? chip(c.network) : ''); text('Connected via', c.via);
       if (!c.wired) row('Signal', signal(c.signal));
