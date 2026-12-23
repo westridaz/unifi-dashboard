@@ -345,6 +345,8 @@ const views = {
     </section>`).join('')}`;
   },
 
+  topology() { return topo.html(); },
+
   // One device: an access point's radios, SSIDs and clients; a switch's ports.
   device() {
     const d = (snap.devices || []).find((x) => x.id === ui.deviceId);
@@ -749,7 +751,7 @@ $('#nav-toggle').addEventListener('click', () => drawer(!$('#sidebar').classList
 $('#nav-overlay').addEventListener('click', () => drawer(false));
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') drawer(false); });
 
-const TITLES = { overview: 'Overview', clients: 'Clients', client: 'Clients', devices: 'Devices', device: 'Devices', networks: 'Networks', lte: 'Overview › LTE backup', security: 'Traffic & security' };
+const TITLES = { overview: 'Overview', clients: 'Clients', client: 'Clients', devices: 'Devices', device: 'Devices', topology: 'Topology', networks: 'Networks', lte: 'Overview › LTE backup', security: 'Traffic & security' };
 
 // The header pill: what needs attention most, like aa's status pill.
 function pillState() {
@@ -775,13 +777,16 @@ function render() {
   const active = document.activeElement, id = active && active.id, caret = active && active.selectionStart;
   const sx = window.scrollX, sy = window.scrollY;
   let html;
+  const onMap = ui.view === 'topology', keep = onMap && document.getElementById('topo');
   try {
-    html = problems() + (views[ui.view] || views.overview)();
+    // The map keeps its elements between polls and shows problems() itself.
+    if (!keep) html = (onMap ? '' : problems()) + (views[ui.view] || views.overview)();
   } catch (err) {
     console.error(err);
     html = `<div class="head"><h1>Something went wrong</h1></div><div class="unavailable">This screen couldn't be drawn: ${esc(err.message)}. The raw data is at <a href="api/snapshot">api/snapshot</a>.</div>`;
   }
-  $('#view').innerHTML = html;
+  if (!keep) $('#view').innerHTML = html;
+  if (onMap) topo.update();
   if (ui.view === 'client' && detail.client && detail.client.mac === ui.clientMac) {
     drawSeries('client-chart', detail.client.data, { label: 'Traffic over 24 hours', empty: 'No traffic recorded for this client yet. The dashboard keeps 24 hours per client, from when it started.' });
   }
